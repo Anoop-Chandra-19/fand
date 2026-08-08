@@ -1,48 +1,128 @@
 # fand
 
-Fan control daemon + CLI + GUI for Linux (ASRock B650E Taichi / NCT6799D,
-AMD k10temp, NVIDIA via NVML). One privileged daemon owns sysfs + NVML and
-the failsafe; `fanctl` and a Tauri GUI talk to it over a Unix socket.
+Fan control for Linux, in the spirit of FanControl on Windows: you draw
+temperature-to-speed curves, and a small background daemon keeps your fans
+following them.
 
-Full spec and build phases: [docs/PLAN.md](docs/PLAN.md).
-Safety invariants: [CLAUDE.md](CLAUDE.md).
+A single privileged daemon does all the talking to the hardware — reading
+temperatures, writing fan speeds, and handing control back to the firmware
+if anything goes wrong. Everything else is a client: `fanctl` on the command
+line, and a desktop GUI for editing curves by dragging points around.
 
-## Status
+Curves are per-sensor: a CPU curve watches the CPU, a GPU curve watches the
+GPU. A *mix* curve combines several curves and, by default, takes whichever
+is asking for the most airflow — so a hot GPU still spins the case fans up
+even when the CPU is idle.
 
-- [x] Phase 1 — `fand-core`: config types, curve eval, mix mode, hysteresis/ramp (pure + unit tests)
-- [x] Phase 2 — daemon MVP: hwmon/NVML, control loop, failsafe guard, `--restore-auto` (live-tested on real hardware: pwm2 solo, then pwm1+pwm2 under load, clean restore both times)
-- [x] Phase 3 — systemd unit + install script (`scripts/install.sh`; enabling the service stays manual)
-- [x] Phase 4 — socket server (`get_status`/`subscribe_status`) + `fanctl status/watch`
-- [ ] Phase 5 — config file, validation, hot reload, remaining fanctl commands
-- [ ] Phase 6 — GUI (dashboard → curve editor → channel settings)
+Your fans never stop. Every channel has a minimum speed it won't go below,
+and the daemon refuses configs that try to undercut it.
 
-## Build
-
-```fish
-cargo build --workspace
-cargo test --workspace
-```
+> **Only works on one motherboard right now.** fand is written against an
+> ASRock B650E Taichi (NCT6799D sensor chip, Ryzen CPU, NVIDIA GPU) and the
+> fan channels on that board are effectively hardcoded. On any other machine
+> it will refuse to start or control the wrong things — don't run it yet.
+> Support for other boards is possible but hasn't been built.
 
 ## Install
 
 ```fish
 cargo build --release
 sudo scripts/install.sh
-```
-
-Installs `fand`/`fanctl` to /usr/local/bin, the systemd unit, and a default
-`/etc/fand/config.toml` (never overwrites an existing one); creates the
-`fand` group and adds you to it (re-login to pick it up). It does **not**
-enable the service — after the manual hardware test has passed:
-
-```fish
 sudo systemctl enable --now fand
 ```
 
-Emergency hand-back to firmware at any time:
+The install script drops `fand` and `fanctl` in /usr/local/bin, sets up the
+systemd service, and writes a starter config to `/etc/fand/config.toml` if
+you don't already have one — it will never overwrite a config you've edited.
+It also creates a `fand` group and adds you to it, so log out and back in
+before using `fanctl`.
+
+Enabling the service is a separate step on purpose: look over the config and
+try things out first.
+
+To uninstall (your config is left alone):
+
+```fish
+sudo scripts/install.sh uninstall
+```
+
+## Using it
+
+```fish
+fanctl status        # temperatures, fan RPMs and speeds right now
+fanctl watch         # the same, live
+```
+
+Editing curves is easiest in the GUI, but `fanctl` can do it too:
+
+```fish
+fanctl curve show
+fanctl curve set cpu 40:80 60:55% 80:100%
+```
+
+Each `40:80` pair means "at 40 °C, run at 80" — speeds are 0–255, or a
+percentage if you'd rather.
+
+To pin a fan temporarily, say while you're chasing down a noise:
+
+```fish
+fanctl override pwm2 55% --ttl 120     # 55% for two minutes, then back to normal
+fanctl override pwm2 --clear
+```
+
+The daemon still enforces that channel's minimum, and overrides expire on
+their own so you can't accidentally leave a fan pinned.
+
+For everything else there's the config file:
+
+```fish
+fanctl config show     # what the daemon is running right now
+fanctl config edit     # open it in $EDITOR, checked and applied when you save
+```
+
+`config edit` validates before anything is applied, so a typo gets rejected
+instead of leaving you with no fan control.
+
+## If something goes wrong
+
+Hand the fans back to your motherboard firmware immediately:
 
 ```fish
 sudo fand --restore-auto
 ```
 
-Uninstall (keeps `/etc/fand/`): `sudo scripts/install.sh uninstall`
+The daemon does this by itself on every exit path — clean shutdown, crash,
+even a hard kill. If sensors start reporting nonsense, it slams every fan it
+controls to full speed, restores firmware control, and quits rather than
+running on stale readings.
+
+Logs are in the journal:
+
+```fish
+systemctl status fand
+journalctl -u fand
+```
+
+## Development
+
+```fish
+cargo test --workspace
+make ci                 # formatting, checks, tests, clippy
+```
+
+Don't point a freshly built daemon at real hardware while the service is
+running — stop it first with `sudo systemctl stop fand`. For day-to-day work
+there are two sandboxes that touch nothing:
+
+```fish
+make dev                # GUI plus a dry-run daemon: real sensors, no writes
+make dev-mock           # GUI plus a fake daemon with made-up data
+make dev-mock SCENARIO=heat-ramp     # also: normal, flappy, restart
+```
+
+Or by hand:
+
+```fish
+cargo run -p fand -- --dry-run --socket /tmp/fand-dev.sock
+cargo run -p fanctl -- --socket /tmp/fand-dev.sock status
+```
