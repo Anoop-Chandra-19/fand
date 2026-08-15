@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#62a0ea"/>
+      <stop offset="1" stop-color="#1c71d8"/>
+    </linearGradient>
+    <linearGradient id="blade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#deedff"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#base)"/>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="none"
+        stroke="#1a5fb4" stroke-opacity=".45" stroke-width="1"/>
+
+  <!-- Blade tips reach r≈47 from centre; the rounded base's inner edge is at
+       r=56, so the impeller stays clear of the corners at every rotation. -->
+  <g fill="url(#blade)">
+      <path d="M64 62 C53 45 57 25 78 19 C93 31 88 54 66 66 Z"/>
+      <path d="M64 62 C53 45 57 25 78 19 C93 31 88 54 66 66 Z"
+            transform="rotate(120 64 64)"/>
+      <path d="M64 62 C53 45 57 25 78 19 C93 31 88 54 66 66 Z"
+            transform="rotate(240 64 64)"/>
+  </g>
+
+  <circle cx="64" cy="64" r="12.5" fill="#ffffff"/>
+  <circle cx="64" cy="64" r="5" fill="#1c71d8"/>
+</svg>

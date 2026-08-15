@@ -513,7 +513,7 @@ function GraphEditor({
           <DeleteCurveRow name={name} usedBy={usedBy} writes={writes} onDone={onDone} onError={setError} />
           <ErrorLine error={error} />
           <div className={`${hint} mt-auto pt-1`}>
-            Changes apply as a batch — no half-edited curve reaches the hardware.
+            Changes apply as a batch: no half-edited curve reaches the hardware.
           </div>
         </div>
       </div>
@@ -524,7 +524,7 @@ function GraphEditor({
 // ------------------------------------------------------------------ mix
 
 const MIX_SUBTITLES: Record<string, string> = {
-  max: "the safety default — follows the hottest member",
+  max: "the safety default: follows the hottest member",
   min: "opt-in: can under-cool the hotter component",
   average: "opt-in: can run below the hottest member's need",
 };
@@ -612,7 +612,7 @@ function MixEditor({
           onError={(e) => setNote({ error: true, text: e })}
         />
         <ErrorLine error={note?.error ? note.text : null} />
-        {note && !note.error && <div className={hint}>Applied — {note.text}</div>}
+        {note && !note.error && <div className={hint}>Applied: {note.text}</div>}
       </div>
     </Dialog>
   );
@@ -668,7 +668,7 @@ function FlatEditor({
           <span className="text-[0.82rem] text-dim">constant {duty} % duty (pwm {pwm})</span>
         </div>
         <div className={hint}>
-          The channel's min-duty floor still applies — a flat curve below the floor runs at the
+          The channel's min-duty floor still applies: a flat curve below the floor runs at the
           floor.
         </div>
         <DeleteCurveRow name={name} usedBy={usedBy} writes={writes} onDone={onDone} onError={setError} />
@@ -769,7 +769,7 @@ function TriggerEditor({
             />
           </BoxedList>
           <div className={hint}>
-            Latches between the two duties — inside the deadband it holds its last state, so it
+            Latches between the two duties: inside the deadband it holds its last state, so it
             never oscillates. Not allowed on pwm1 (the pump header).
           </div>
         </div>

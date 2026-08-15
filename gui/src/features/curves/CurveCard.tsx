@@ -22,7 +22,7 @@ function DutyNow({
       className="flex items-baseline gap-1.5"
       title={
         estimate
-          ? "instant curve output — the daemon applies hysteresis, smoothing and floors on top"
+          ? "instant curve output; the daemon applies hysteresis, smoothing and floors on top"
           : undefined
       }
     >
@@ -116,7 +116,7 @@ export function CurveCard({
           </div>
           {info.function !== "max" && (
             <div className="text-[0.82rem] leading-[1.4] text-warning">
-              {info.function} mix — can run below the hottest member's need
+              {info.function} mix: can run below the hottest member's need
             </div>
           )}
         </div>

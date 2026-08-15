@@ -62,7 +62,7 @@ export function PreferencesDialog({
       <div className="flex flex-col gap-5.5 overflow-auto px-5.5 pb-6.5 pt-5">
         <PrefGroup
           title="Appearance"
-          description="fand is dark-only, matching its libadwaita styling. Accent tints suggested buttons, switches and curve lines — the cpu/gpu chart series and the warning marker keep their fixed colors."
+          description="fand is dark-only, matching its libadwaita styling. Accent tints suggested buttons, switches and curve lines. The cpu/gpu chart series and the warning marker keep their fixed colors."
         >
           <BoxedList>
             <ComboRow
@@ -129,7 +129,7 @@ export function PreferencesDialog({
 
         <PrefGroup
           title="Safety"
-          description="The daemon owns the thermal failsafe. These are invariants, not settings — they cannot be disabled or tuned from any client."
+          description="The daemon owns the thermal failsafe. These are invariants, not settings: they cannot be disabled or tuned from any client."
         >
           <BoxedList>
             <ActionRow

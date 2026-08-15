@@ -6,6 +6,6 @@ export const CHANNEL_LABELS: Record<string, string> = {
 };
 
 export const SENSOR_LABELS: Record<string, string> = {
-  cpu: "CPU · Core (Tctl) — Ryzen 7 7800X3D",
-  gpu: "GPU — NVIDIA GeForce RTX 4090",
+  cpu: "CPU · Core (Tctl) · Ryzen 7 7800X3D",
+  gpu: "GPU · NVIDIA GeForce RTX 4090",
 };

@@ -116,7 +116,7 @@ export function Dashboard({
         {!config && (
           <div className="rounded-card bg-card px-5 py-4.5 shadow-card">
             <span className="text-[0.82rem] leading-[1.4] text-dim">
-              Waiting for the curve configuration — retrying automatically…
+              Waiting for the curve configuration; retrying automatically…
             </span>
           </div>
         )}

@@ -6,10 +6,10 @@ import type { CurveInfo } from "../../api/daemonTypes";
 import type { WriteResult } from "../../api/invokeWrite";
 
 const KINDS = [
-  { value: "graph", label: "graph — sensor → duty" },
-  { value: "mix", label: "mix — combine curves" },
-  { value: "flat", label: "flat — constant duty" },
-  { value: "trigger", label: "trigger — two-state latch" },
+  { value: "graph", label: "graph: sensor → duty" },
+  { value: "mix", label: "mix: combine curves" },
+  { value: "flat", label: "flat: constant duty" },
+  { value: "trigger", label: "trigger: two-state latch" },
 ];
 
 /** A fresh graph starts from this ramp; the editor opens next to shape it. */
@@ -150,7 +150,7 @@ export function NewCurveDialog({
                 onChange={setSensor}
               />
             </BoxedList>
-            <span className={hint}>starts from a default ramp — shape it in the editor next.</span>
+            <span className={hint}>starts from a default ramp; shape it in the editor next.</span>
           </div>
         )}
 

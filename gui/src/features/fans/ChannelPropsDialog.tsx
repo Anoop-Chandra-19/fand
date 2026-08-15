@@ -68,7 +68,7 @@ export function ChannelPropsDialog({
           />
           <SpinRow
             title="Min PWM"
-            subtitle={`${isPump ? "pump inline — floor 80" : "hard floor 60"} · = ${dutyPercent(settings.min_pwm)} % duty`}
+            subtitle={`${isPump ? "pump inline · floor 80" : "hard floor 60"} · = ${dutyPercent(settings.min_pwm)} % duty`}
             value={settings.min_pwm}
             min={floor}
             max={255}
@@ -98,7 +98,7 @@ export function ChannelPropsDialog({
           <div
             className={`px-1 text-[0.82rem] leading-[1.4] ${note.error ? "text-error" : "text-dim"}`}
           >
-            {note.error ? note.text : `Applied — ${note.text}`}
+            {note.error ? note.text : `Applied: ${note.text}`}
           </div>
         )}
         <div className="px-1 text-[0.82rem] leading-[1.4] text-dim">

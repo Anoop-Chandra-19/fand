@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "fanctl"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "fand"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "fand-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "thiserror 2.0.18",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "fand-proto"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",

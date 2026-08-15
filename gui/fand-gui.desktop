@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=fand
+GenericName=Fan Control
+Comment=Monitor temperatures and tune fan curves for the fand daemon
+Exec=fand-gui
+Icon=fand-gui
+Terminal=false
+Categories=System;Monitor;
+Keywords=fan;cooling;temperature;pwm;hwmon;curve;
+StartupWMClass=fand-gui

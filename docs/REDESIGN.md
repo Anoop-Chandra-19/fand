@@ -848,18 +848,66 @@ path is changed again. This closes the backend review series.
 - [x] **Manual click-through** ✅ passed 2026-07-17 (Anoop, dry-run app): all five dialogs,
       point drag/add/remove, window drag + double-click-maximize + close
       on niri, sniff test next to GNOME Settings (phase 9/10 exit criteria).
-- [ ] **Commit phases 9–10** (Anoop handles git).
-- [ ] **Pre-cutover health check** of the live (old-snapshot) service —
-      the ~2026-07-09 burn-in checkup is overdue: `systemctl status fand`,
-      `journalctl -u fand` grep FAILSAFE/implausible/restore, memory trend.
-- [ ] **THE CUTOVER** (ends the 2026-07-04 deployment freeze, one shot):
-      1. migrate /etc/fand/config.toml to the new schema (content should
-         match config/fand.example.toml for this machine) **before**
-         `sudo scripts/install.sh` — install.sh keeps an existing config
-         and runs `fand --check` against it;
-      2. `cargo build --release && sudo scripts/install.sh && sudo
-         systemctl restart fand`;
-      3. verify live: `fanctl status`, GUI against the real socket,
-         journal clean, then a fresh burn-in watch.
-- [ ] **Phase 8c — `fanctl calibrate <channel>`**: still deferred until
-      wanted; explicitly not in the cutover scope.
+- [x] **Commit phases 9–10** ✅ (tip `8096444`, tree clean).
+- [x] **Pre-cutover health check** ✅ 2026-08-15: service active, no restart
+      loop, journal clean of FAILSAFE/implausible, pwm1/pwm2 tracking their
+      curve targets. Memory 49.1M (peak 52.1M) — above the ≤20 MB goal but
+      per [memory-comparison plan] not acted on until a week post-cutover.
+- [x] **GUI install path** ✅ 2026-08-15: `install.sh` now installs
+      `fand-gui` + `gui/fand-gui.desktop` + hicolor icons (32/64/128/256),
+      skipping cleanly when the GUI has not been built; `uninstall` removes
+      them. Real app icon added (`gui/icon.svg`, a 3-blade impeller on GNOME
+      blue `#3584e4`) replacing the Tauri template logo.
+- [x] **THE CUTOVER** ✅ **2026-08-15 10:26 EDT — the 2026-07-04 deployment
+      freeze is OVER.** Executed exactly as planned, no surprises:
+      1. rollback pair saved: `/usr/local/bin/{fand,fanctl}.snapshot-20260703`
+         (verified byte-identical to the originals) and
+         `/etc/fand/config.toml.old-schema`;
+      2. `/etc/fand/config.toml` replaced with `config/fand.example.toml`
+         verbatim, before install.sh;
+      3. `sudo scripts/install.sh` — installed fand, fanctl, fand-gui,
+         desktop entry, and icons; kept the config; `config OK: 2 sensor(s),
+         4 curve(s), 2 channel(s)`;
+      4. `sudo systemctl restart fand` → new PID 30058.
+
+      **Handover was textbook** (journal): old daemon restored firmware auto
+      on pwm1+pwm2, ExecStopPost's `--restore-auto` then swept all six
+      channels, and the new daemon probed both channels live under firmware
+      control (pwm1 726 RPM, pwm2 764 RPM, both pwm 81) *before* taking
+      manual control `5 → 1`. Fans were never unmanaged.
+
+      **Pre-cutover parity proof:** new binary + migrated config running
+      dry-run alongside the live old pair produced identical targets
+      (pwm1 36%, pwm2 35%) at the same temps.
+
+      **Verified live after restart:** journal clean of
+      FAILSAFE/implausible/error/panic; duty == target on both channels
+      across successive ticks; GUI (installed binary, real socket) shows
+      "daemon connected · 2 headers" with `case_mix` rendered as a
+      first-class mix curve (`max of 2`, members cpu_case + gpu_case) — the
+      phase-7 restructure confirmed on real hardware.
+
+      **Memory: 20.9M (peak 22.1M) at 23 s uptime**, vs the old snapshot's
+      49.1M at 54 min / 52.1M peak over its final 1h19m. Encouraging but
+      NOT yet a conclusion — the old build also started near 20.6M. The
+      [memory-comparison plan] stands: judge after a week of real uptime.
+- [ ] **Phase 8c — `fanctl calibrate <channel>`**: deferred to *after* the
+      cutover (decided 2026-08-15). It is the only feature that deliberately
+      drives fans toward stall on live hardware and cannot be validated in
+      dry-run, so it gets its own phase and its own pwm2 hardware test
+      rather than riding along on the one-shot freeze exit. Note it refuses
+      pwm1 by design, so on the current two-channel config it only ever
+      touches pwm2 (floor 70, already known-good) — its real value arrives
+      if pwm3/4/5/7 ever become controlled channels.
+
+### AppImage bundling on CachyOS (2026-08-15)
+
+`npx tauri build --bundles appimage` fails with `failed to run linuxdeploy`.
+Cause: linuxdeploy bundles its own old-binutils `strip`, which does not
+understand the `.relr.dyn` section (ELF type `0x13`, compressed relative
+relocations) that Arch's current toolchain emits — so it errors on every
+system library and aborts. Fix: `NO_STRIP=1 npx tauri build --bundles
+appimage`. Produces a ~102 MB AppImage, kept as a curiosity only:
+`bundle.active` stays `false`, and an AppImage built here links this
+machine's bleeding-edge libs, so it is not actually portable to older
+distros. The supported install path is `scripts/install.sh`.

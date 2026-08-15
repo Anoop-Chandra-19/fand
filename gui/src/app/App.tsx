@@ -98,7 +98,7 @@ function App() {
   const openChannelProperties = (name: string) => {
     // A missing config would make the dialog silently not open; say so instead.
     if (config?.channel_settings[name]) setPropsFor(name);
-    else flash("Channel settings not loaded yet — retrying in the background");
+    else flash("Channel settings not loaded yet; retrying in the background");
   };
 
   const cancelOverrides = () => {
@@ -119,12 +119,12 @@ function App() {
   const banner =
     connected === false ? (
       <Banner tone="error">
-        fand daemon unreachable — fan state unknown from here; if the daemon stopped, firmware
+        fand daemon unreachable: fan state unknown from here; if the daemon stopped, firmware
         auto has the fans
       </Banner>
     ) : overriding.length > 0 ? (
       <Banner tone="warning" action="Cancel" onAction={cancelOverrides}>
-        Manual override active on {overriding.map(([n]) => n).join(", ")} — curve control paused
+        Manual override active on {overriding.map(([n]) => n).join(", ")}; curve control paused
         {overriding[0][1].override_remaining_s !== undefined
           ? ` · ${overriding[0][1].override_remaining_s} s left`
           : ""}
