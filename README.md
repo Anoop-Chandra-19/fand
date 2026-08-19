@@ -106,18 +106,21 @@ journalctl -u fand
 ## Development
 
 ```fish
-cargo test --workspace
-make ci                 # formatting, checks, tests, clippy
+just sync               # fetch all deps — run this first, safe to re-run
+just ci-all             # fmt, checks, tests, clippy, GUI frontend
+just                    # list every recipe
 ```
+
+`just ci` is the Rust-only subset if you don't want to wait on the frontend.
 
 Don't point a freshly built daemon at real hardware while the service is
 running — stop it first with `sudo systemctl stop fand`. For day-to-day work
 there are two sandboxes that touch nothing:
 
 ```fish
-make dev                # GUI plus a dry-run daemon: real sensors, no writes
-make dev-mock           # GUI plus a fake daemon with made-up data
-make dev-mock SCENARIO=heat-ramp     # also: normal, flappy, restart
+just dev                # GUI plus a dry-run daemon: real sensors, no writes
+just dev-mock           # GUI plus a fake daemon with made-up data
+just dev-mock heat-ramp # also: normal, flappy, restart
 ```
 
 Or by hand:

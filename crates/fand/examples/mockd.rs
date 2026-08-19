@@ -8,7 +8,7 @@
 //! and ramp applied — so edits made in the GUI change fan behavior on the
 //! next tick, exactly like the live daemon.
 //!
-//! Run through `make dev-mock`, or directly:
+//! Run through `just dev-mock`, or directly:
 //!
 //!     cargo run -p fand --example mockd -- --socket /tmp/mockd.sock
 //!
