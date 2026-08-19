@@ -119,6 +119,7 @@ pub fn run() {
             settings::set_offset_pwm,
             settings::clear_override,
             settings::daemon_socket,
+            settings::detect_hardware,
             settings::reload_config
         ])
         .setup(|app| {

@@ -31,17 +31,38 @@ or to weaken a floor while it's running.
 ```fish
 cargo build --release
 sudo scripts/install.sh
-sudo systemctl enable --now fand
 ```
 
 The install script drops `fand` and `fanctl` in /usr/local/bin, sets up the
-systemd service, and writes a starter config to `/etc/fand/config.toml` if
-you don't already have one — it will never overwrite a config you've edited.
-It also creates a `fand` group and adds you to it, so log out and back in
-before using `fanctl`.
+systemd service, and installs a worked example to
+`/etc/fand/config.example.toml`. It never creates `/etc/fand/config.toml` —
+fan headers differ from machine to machine, and a config describing someone
+else's hardware is worse than none. It also creates a `fand` group and adds
+you to it, so log out and back in before using `fanctl`.
 
-Enabling the service is a separate step on purpose: look over the config and
-try things out first.
+Write your config from what your machine actually has:
+
+```fish
+fanctl detect                    # chips, fan headers, temperature inputs
+fanctl detect --toml > fand.toml # a starting config, marked up with TODOs
+$EDITOR fand.toml                # name each header; set hard_min_pwm if needed
+sudo install -Dm644 fand.toml /etc/fand/config.toml
+sudo fand --check                # confirms the hardware it names is really here
+```
+
+`detect` reads sysfs directly — no root, no running daemon. Its TODOs mark
+the things detection cannot know: what is plugged into each header, and
+whether anything there (a water pump sharing the header, a VRM fan) needs a
+floor above the generic minimum.
+
+Then try it before committing to it:
+
+```fish
+sudo fand --dry-run              # real sensors, no writes — Ctrl-C to stop
+sudo systemctl enable --now fand
+```
+
+Enabling the service is a separate step on purpose.
 
 To uninstall (your config is left alone):
 
@@ -54,6 +75,7 @@ sudo scripts/install.sh uninstall
 ```fish
 fanctl status        # temperatures, fan RPMs and speeds right now
 fanctl watch         # the same, live
+fanctl detect        # what hwmon hardware this machine has
 ```
 
 Editing curves is easiest in the GUI, but `fanctl` can do it too:

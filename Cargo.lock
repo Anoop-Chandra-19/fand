@@ -174,6 +174,7 @@ dependencies = [
  "anyhow",
  "clap",
  "fand-core",
+ "fand-hwmon",
  "fand-proto",
  "serde",
  "serde_json",
@@ -187,6 +188,7 @@ dependencies = [
  "anyhow",
  "clap",
  "fand-core",
+ "fand-hwmon",
  "fand-proto",
  "nvml-wrapper",
  "serde",
@@ -204,6 +206,15 @@ dependencies = [
  "thiserror 2.0.18",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "fand-hwmon"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "tempfile",
 ]
 
 [[package]]

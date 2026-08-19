@@ -68,6 +68,19 @@ pub fn daemon_socket() -> String {
     socket_path().display().to_string()
 }
 
+/// What this machine's hwmon tree actually contains — the same read-only
+/// scan `fanctl detect` prints, so the GUI can show which chips and headers
+/// exist rather than only what the config already names. Reads sysfs, never
+/// the daemon: it answers even when nothing is running.
+#[tauri::command]
+pub async fn detect_hardware() -> Result<Vec<fand_hwmon::Chip>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        fand_hwmon::scan(std::path::Path::new(fand_hwmon::HWMON_ROOT)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Asks the daemon to re-read its config file from disk and hot-apply it
 /// (same validation as any other config change). The generation bump shows
 /// up in the next status frame, which is what refreshes the webview.

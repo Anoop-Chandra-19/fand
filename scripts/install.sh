@@ -143,16 +143,34 @@ install_all() {
 
     install_gui
 
-    if [[ ! -e "${CONFIG_DIR}/config.toml" ]]; then
-        install -Dm644 "${repo_dir}/config/fand.example.toml" "${CONFIG_DIR}/config.toml"
-        echo "installed default config to ${CONFIG_DIR}/config.toml"
-    else
-        echo "kept existing ${CONFIG_DIR}/config.toml"
-    fi
+    # The example describes the author's machine, so it ships as a reference
+    # to read, never as a config to run: a config naming hardware you do not
+    # have would fail at first start, and one that happened to load could
+    # drive your fans off the wrong sensor.
+    install -Dm644 "${repo_dir}/config/fand.example.toml" "${CONFIG_DIR}/config.example.toml"
+    echo "reference config -> ${CONFIG_DIR}/config.example.toml"
 
     install -Dm644 "${repo_dir}/systemd/fand.service" "${UNIT_PATH}"
     systemctl daemon-reload
 
+    if [[ ! -e "${CONFIG_DIR}/config.toml" ]]; then
+        cat <<EOF
+
+installed, but there is no ${CONFIG_DIR}/config.toml yet. To write one for
+this machine (no root needed for the first two):
+
+  fanctl detect
+  fanctl detect --toml > fand.toml
+  \$EDITOR fand.toml            # name each header, set hard_min_pwm where needed
+  sudo install -Dm644 fand.toml ${CONFIG_DIR}/config.toml
+  sudo ${BIN_DIR}/fand --check
+
+${CONFIG_DIR}/config.example.toml is a worked example to read alongside it.
+EOF
+        return
+    fi
+
+    echo "kept existing ${CONFIG_DIR}/config.toml"
     "${BIN_DIR}/fand" --check --config "${CONFIG_DIR}/config.toml"
 
     cat <<EOF

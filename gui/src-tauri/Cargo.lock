@@ -733,11 +733,20 @@ name = "fand-gui"
 version = "1.0.0"
 dependencies = [
  "fand-core",
+ "fand-hwmon",
  "fand-proto",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+]
+
+[[package]]
+name = "fand-hwmon"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde",
 ]
 
 [[package]]

@@ -47,6 +47,17 @@ enum Cli {
         #[arg(long, conflicts_with_all = ["value", "ttl"])]
         clear: bool,
     },
+    /// List this machine's sensor chips, fan headers and temperatures.
+    /// Reads sysfs directly — needs no root and no running daemon.
+    Detect {
+        /// Print a starting config instead of a table. Send it to a file
+        /// and edit it: notes and warnings go to stderr, never into it.
+        #[arg(long)]
+        toml: bool,
+        /// Scan somewhere other than /sys/class/hwmon (for testing)
+        #[arg(long, default_value = fand_hwmon::HWMON_ROOT)]
+        root: PathBuf,
+    },
     /// Inspect or change the daemon's config
     #[command(subcommand)]
     Config(ConfigCmd),
@@ -93,6 +104,7 @@ fn main() -> ExitCode {
             ttl,
             clear,
         } => override_cmd(&args.socket, &channel, value.as_deref(), ttl, clear),
+        Cli::Detect { toml, root } => detect(&root, toml),
         Cli::Config(ConfigCmd::Show) => config_show(&args.socket),
         Cli::Config(ConfigCmd::Reload) => config_reload(&args.socket),
         Cli::Config(ConfigCmd::Edit) => config_edit(&args.socket),
@@ -110,6 +122,106 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Everything needed to write a config, read straight from sysfs: the chip
+/// names, the headers that prove themselves with a tachometer, and the
+/// temperature inputs. Never contacts the daemon — this runs before one
+/// exists.
+fn detect(root: &Path, as_toml: bool) -> Result<()> {
+    let chips = fand_hwmon::scan(root)?;
+    if chips.is_empty() {
+        bail!("no hwmon devices under {}", root.display());
+    }
+
+    if as_toml {
+        let s = fand_hwmon::skeleton(&chips);
+        print!("{}", s.toml);
+        for note in &s.notes {
+            eprintln!("fanctl: note: {note}");
+        }
+        if !s.complete {
+            eprintln!("fanctl: this config is incomplete on purpose — fill in the TODOs above");
+        }
+        return Ok(());
+    }
+
+    for chip in &chips {
+        let where_ = chip
+            .dir
+            .file_name()
+            .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+        let controllable = chip.controllable();
+        let role = if controllable.is_empty() {
+            "temperatures only"
+        } else {
+            "can drive fans"
+        };
+        println!("\n{}  ({where_}) — {role}", chip.name);
+
+        for index in &controllable {
+            let rpm = chip
+                .fans
+                .iter()
+                .find(|f| f.index == *index)
+                .and_then(|f| f.rpm)
+                .unwrap_or(0);
+            println!("  pwm{index}  fan{index}  {rpm} rpm");
+        }
+        let dead: Vec<String> = chip
+            .fans
+            .iter()
+            .filter(|f| !controllable.contains(&f.index))
+            .map(|f| format!("fan{}", f.index))
+            .collect();
+        if !dead.is_empty() {
+            println!(
+                "  {}  — 0 rpm: empty header, or a fan firmware has stopped",
+                dead.join(", ")
+            );
+        }
+        let tachless: Vec<String> = chip
+            .pwms
+            .iter()
+            .filter(|p| !chip.fans.iter().any(|f| f.index == **p))
+            .map(|p| format!("pwm{p}"))
+            .collect();
+        if !tachless.is_empty() {
+            println!(
+                "  {}  — no tachometer: fand will not drive these",
+                tachless.join(", ")
+            );
+        }
+        let label_width = chip
+            .temps
+            .iter()
+            .filter_map(|t| t.label.as_deref().map(str::len))
+            .max()
+            .unwrap_or(0);
+        for temp in &chip.temps {
+            let reading = temp
+                .celsius
+                .map_or_else(|| "unreadable".to_string(), |c| format!("{c:.1} °C"));
+            println!(
+                "  {:<13} {:<label_width$} {reading}",
+                fand_hwmon::Chip::temp_input(temp),
+                temp.label.as_deref().unwrap_or(""),
+            );
+        }
+    }
+
+    for name in fand_hwmon::ambiguous_names(&chips) {
+        eprintln!(
+            "\nfanctl: warning: {} chips are named `{name}` — config resolves chips by name, so \
+             naming it would pick an arbitrary one, and which one can change across boots",
+            chips.iter().filter(|c| c.name == name).count(),
+        );
+    }
+
+    let total: usize = chips.iter().map(|c| c.controllable().len()).sum();
+    println!("\n{total} controllable header(s). To start a config for this machine:");
+    println!("  fanctl detect --toml > fand.toml");
+    Ok(())
 }
 
 fn status(socket: &Path) -> Result<()> {

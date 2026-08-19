@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 fand-core = { path = "../../crates/fand-core" }
+fand-hwmon = { path = "../../crates/fand-hwmon" }
 fand-proto = { path = "../../crates/fand-proto" }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }

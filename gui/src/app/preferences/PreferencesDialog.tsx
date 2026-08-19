@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CloseButton, Dialog } from "../../adw/Dialog";
 import { ActionRow, BoxedList, ComboRow, SpinRow } from "../../adw/rows";
+import { detectHardware, type DetectedChip } from "../../api/daemonCommands";
 import type { ChannelSettings } from "../../api/daemonTypes";
 import { dutyPercent } from "../../features/pwm";
 import { ACCENTS, type Accent } from "./accent";
@@ -28,6 +29,24 @@ function PrefGroup({
 }
 
 const dimValue = "text-[0.82rem] text-dim";
+
+/** "2 controllable headers · 13 temperatures", or what's missing. */
+function describeChip(chip: DetectedChip): string {
+  const controllable = chip.fans.filter(
+    (f) => f.rpm !== null && f.rpm > 0 && chip.pwms.includes(f.index),
+  ).length;
+  const parts = [
+    controllable > 0
+      ? `${controllable} controllable header${controllable === 1 ? "" : "s"}`
+      : chip.pwms.length > 0
+        ? "pwm outputs, but no header reporting a speed"
+        : "no fan control",
+  ];
+  if (chip.temps.length > 0) {
+    parts.push(`${chip.temps.length} temperature${chip.temps.length === 1 ? "" : "s"}`);
+  }
+  return parts.join(" · ");
+}
 
 /**
  * App-level preferences. Daemon behavior is tuned in the per-channel and
@@ -59,6 +78,16 @@ export function PreferencesDialog({
     .map(([name, s]) => `${name} ${s.hard_min_pwm}`)
     .join(" · ");
   const [reloadError, setReloadError] = useState<string | null>(null);
+  // Scanned once when the dialog opens: hwmon topology does not change
+  // while the machine is running.
+  const [chips, setChips] = useState<DetectedChip[] | null>(null);
+  const [detectError, setDetectError] = useState<string | null>(null);
+  useEffect(() => {
+    void detectHardware().then(setChips, (e: unknown) => {
+      setChips([]);
+      setDetectError(String(e));
+    });
+  }, []);
   return (
     <Dialog width={560} label="Preferences" onClose={onClose}>
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-separator py-2.5 pl-4 pr-3">
@@ -130,6 +159,33 @@ export function PreferencesDialog({
           </BoxedList>
           {reloadError && (
             <div className="px-1 text-[0.82rem] leading-[1.4] text-error">{reloadError}</div>
+          )}
+        </PrefGroup>
+
+        <PrefGroup
+          title="Detected hardware"
+          description="What this machine exposes through hwmon, read straight from sysfs — not what the config names. A header with no tachometer reading cannot be controlled."
+        >
+          <BoxedList>
+            {chips === null ? (
+              <ActionRow title="Scanning…" />
+            ) : chips.length === 0 ? (
+              <ActionRow title="No hwmon devices found" />
+            ) : (
+              chips.map((chip) => (
+                <ActionRow
+                  key={chip.dir}
+                  title={chip.name}
+                  subtitle={describeChip(chip)}
+                  trailing={
+                    <span className={`numeric ${dimValue}`}>{chip.dir.split("/").pop()}</span>
+                  }
+                />
+              ))
+            )}
+          </BoxedList>
+          {detectError && (
+            <div className="px-1 text-[0.82rem] leading-[1.4] text-error">{detectError}</div>
           )}
         </PrefGroup>
 
