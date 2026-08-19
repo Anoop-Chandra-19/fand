@@ -5,7 +5,7 @@ import { AddCurveCard, CurveCard } from "../features/curves/CurveCard";
 import { usedByOf } from "../features/curves/model";
 import { ChannelCard } from "../features/fans/ChannelCard";
 import { TempChartCard } from "../features/monitoring/TempChart";
-import { CHANNEL_LABELS, SENSOR_LABELS } from "./hardwareLabels";
+import { channelLabel, SENSOR_LABELS } from "./hardwareLabels";
 
 function SectionHeader({ trailing, children }: { trailing?: string; children: string }) {
   return (
@@ -83,7 +83,7 @@ export function Dashboard({
             <ChannelCard
               key={name}
               name={name}
-              label={CHANNEL_LABELS[name]}
+              label={channelLabel(name, config?.channel_settings[name])}
               channel={channel}
               boundCurve={channelCurves[name]}
               curves={curves}

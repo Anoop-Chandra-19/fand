@@ -14,14 +14,17 @@ GPU. A *mix* curve combines several curves and, by default, takes whichever
 is asking for the most airflow — so a hot GPU still spins the case fans up
 even when the CPU is idle.
 
-Your fans never stop. Every channel has a minimum speed it won't go below,
-and the daemon refuses configs that try to undercut it.
+Your fans never stop. Every channel declares the minimum speed its hardware
+needs — a header with a water pump wired inline needs a higher floor than one
+driving case fans — and the daemon refuses configs that try to undercut it,
+or to weaken a floor while it's running.
 
-> **Only works on one motherboard right now.** fand is written against an
-> ASRock B650E Taichi (NCT6799D sensor chip, Ryzen CPU, NVIDIA GPU) and the
-> fan channels on that board are effectively hardcoded. On any other machine
-> it will refuse to start or control the wrong things — don't run it yet.
-> Support for other boards is possible but hasn't been built.
+> **Only tested on one motherboard.** fand is developed against an ASRock
+> B650E Taichi (NCT6799D sensor chip, Ryzen CPU, NVIDIA GPU). Nothing in the
+> daemon is specific to that board any more — sensors, channels and their
+> safety floors all come from the config file — but no other hardware has
+> been tried, and the shipped example config describes this machine. Read it
+> and rewrite it for yours before enabling the service.
 
 ## Install
 

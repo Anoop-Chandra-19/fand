@@ -9,8 +9,9 @@
 //! First-sample rule: latch to load only when the temp is already at/above
 //! `load_temp`, otherwise idle. Starting idle in the deadband matches the
 //! feature's intent (quiet until genuinely hot) and is safe — triggers are
-//! forbidden on the pump, the min_pwm floor keeps the fan spinning, and the
-//! ≥115 °C plausibility failsafe still escalates regardless of the latch.
+//! refused on steady_only channels, the min_pwm floor keeps the fan
+//! spinning, and the ≥115 °C plausibility failsafe still escalates
+//! regardless of the latch.
 
 use std::time::{Duration, Instant};
 

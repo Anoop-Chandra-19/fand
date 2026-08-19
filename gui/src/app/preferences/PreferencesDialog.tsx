@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { CloseButton, Dialog } from "../../adw/Dialog";
 import { ActionRow, BoxedList, ComboRow, SpinRow } from "../../adw/rows";
+import type { ChannelSettings } from "../../api/daemonTypes";
 import { dutyPercent } from "../../features/pwm";
 import { ACCENTS, type Accent } from "./accent";
 
@@ -40,6 +41,7 @@ export function PreferencesDialog({
   onChartMinutes,
   socketPath,
   connected,
+  channelSettings,
   onReloadConfig,
   onClose,
 }: {
@@ -49,9 +51,13 @@ export function PreferencesDialog({
   onChartMinutes: (minutes: number) => void;
   socketPath: string | null;
   connected: boolean | null;
+  channelSettings: Record<string, ChannelSettings>;
   onReloadConfig: () => Promise<string | null>;
   onClose: () => void;
 }) {
+  const floors = Object.entries(channelSettings)
+    .map(([name, s]) => `${name} ${s.hard_min_pwm}`)
+    .join(" · ");
   const [reloadError, setReloadError] = useState<string | null>(null);
   return (
     <Dialog width={560} label="Preferences" onClose={onClose}>
@@ -139,8 +145,8 @@ export function PreferencesDialog({
             />
             <ActionRow
               title="Min PWM floors"
-              subtitle={`fans never stop; pwm1 carries the AIO pump inline · = ${dutyPercent(60)}/${dutyPercent(80)} % duty`}
-              trailing={<span className={`numeric ${dimValue}`}>60 · 80 on pwm1</span>}
+              subtitle={`fans never stop; each channel declares the floor its hardware needs, never below ${dutyPercent(60)} % duty`}
+              trailing={<span className={`numeric ${dimValue}`}>{floors || "—"}</span>}
             />
             <ActionRow
               title="On exit"

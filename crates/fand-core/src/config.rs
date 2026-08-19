@@ -6,25 +6,18 @@
 //!
 //! Validation rejects: unsorted curve points, pwm out of 0–255, unknown
 //! sensor/curve references anywhere in a curve tree, mix cycles, and
-//! min_pwm below the channel's floor (60 everywhere, 80 on pwm1 — the AIO
-//! pump rides that header inline). Fans never stop: there is no zero-RPM
-//! mode.
+//! min_pwm below the channel's floor — [`MIN_PWM_FLOOR`] by default, or a
+//! higher `hard_min_pwm` the channel declares for its own hardware. Fans
+//! never stop: there is no zero-RPM mode.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Fans may stall below this duty; no channel may set a lower min_pwm.
+/// Fans may stall below this duty. The bound under every per-channel
+/// `hard_min_pwm` declaration — a channel may raise its floor, never lower it.
 pub const MIN_PWM_FLOOR: u8 = 60;
-
-/// The channel carrying the AIO pump inline (pump + VRM fan + rad fans on
-/// one header, pump has no tach). Its duty must never drop below
-/// [`PUMP_MIN_PWM_FLOOR`].
-pub const PUMP_CHANNEL: &str = "pwm1";
-
-/// At/above the firmware-auto idle (77/255) this system has proven safe.
-pub const PUMP_MIN_PWM_FLOOR: u8 = 80;
 
 /// Hysteresis wider than this is a config mistake, not a preference — the
 /// whole useful curve range is only ~40 °C.
@@ -36,7 +29,7 @@ pub const MAX_RESPONSE_SECONDS: u64 = 600;
 fn default_tick() -> u64 {
     2
 }
-fn default_min_pwm() -> u8 {
+fn default_floor() -> u8 {
     MIN_PWM_FLOOR
 }
 fn default_step_up() -> u8 {
@@ -202,8 +195,21 @@ pub struct ChannelConfig {
     pub hwmon_name: String,
     /// The one curve driving this channel (mixing is a curve's job).
     pub curve: String,
-    #[serde(default = "default_min_pwm")]
+    /// What is wired to this header, in the operator's words. Display only.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Operating floor; clients may move it freely between `hard_min_pwm`
+    /// and 255.
+    #[serde(default = "default_floor")]
     pub min_pwm: u8,
+    /// The safety floor this header's hardware needs, for the headers that
+    /// need more than the generic one. No client may write it and a running
+    /// daemon will not accept a lower one.
+    #[serde(default = "default_floor")]
+    pub hard_min_pwm: u8,
+    /// Bans trigger curves (and, later, calibration sweeps) here.
+    #[serde(default)]
+    pub steady_only: bool,
     pub smoothing_seconds: u64,
     #[serde(default = "default_step_up")]
     pub max_step_up: u8,
@@ -263,24 +269,24 @@ pub enum ValidationError {
     UnknownCurve { channel: String, curve: String },
     #[error(
         "channel `{channel}`: curve `{curve}` reaches a trigger curve — triggers are a \
-         step function and are forbidden on the pump channel (steady control only)"
+         step function and this channel is declared steady_only"
     )]
-    TriggerOnPumpChannel { channel: String, curve: String },
+    TriggerOnSteadyChannel { channel: String, curve: String },
     #[error("channel `{channel}`: offset_pwm {offset} out of range -255..=255")]
     OffsetOutOfRange { channel: String, offset: i16 },
-    #[error("channel `{channel}`: min_pwm {min_pwm} is below the stall floor {floor}")]
-    MinPwmBelowFloor {
+    #[error("channel `{channel}`: min_pwm {min_pwm} is below this channel's floor {floor}")]
+    MinPwmBelowChannelFloor {
         channel: String,
         min_pwm: u8,
         floor: u8,
     },
     #[error(
-        "channel `{channel}`: min_pwm {min_pwm} is below the pump floor {floor} \
-         (the AIO pump rides this header inline and must never slow past it)"
+        "channel `{channel}`: hard_min_pwm {hard_min_pwm} is below the stall floor {floor} \
+         — a channel may raise its floor above it, never lower it"
     )]
-    MinPwmBelowPumpFloor {
+    HardFloorBelowStallFloor {
         channel: String,
-        min_pwm: u8,
+        hard_min_pwm: u8,
         floor: u8,
     },
     #[error("channel `{channel}`: max_step_up and max_step_down must be >= 1")]
@@ -349,21 +355,22 @@ impl Config {
                     curve: ch.curve.clone(),
                 });
             }
-            if name == PUMP_CHANNEL && ch.min_pwm < PUMP_MIN_PWM_FLOOR {
-                errs.push(ValidationError::MinPwmBelowPumpFloor {
+            if ch.hard_min_pwm < MIN_PWM_FLOOR {
+                errs.push(ValidationError::HardFloorBelowStallFloor {
                     channel: name.clone(),
-                    min_pwm: ch.min_pwm,
-                    floor: PUMP_MIN_PWM_FLOOR,
-                });
-            } else if ch.min_pwm < MIN_PWM_FLOOR {
-                errs.push(ValidationError::MinPwmBelowFloor {
-                    channel: name.clone(),
-                    min_pwm: ch.min_pwm,
+                    hard_min_pwm: ch.hard_min_pwm,
                     floor: MIN_PWM_FLOOR,
                 });
             }
-            if name == PUMP_CHANNEL && self.reaches_trigger(&ch.curve) {
-                errs.push(ValidationError::TriggerOnPumpChannel {
+            if ch.min_pwm < ch.hard_min_pwm.max(MIN_PWM_FLOOR) {
+                errs.push(ValidationError::MinPwmBelowChannelFloor {
+                    channel: name.clone(),
+                    min_pwm: ch.min_pwm,
+                    floor: ch.hard_min_pwm.max(MIN_PWM_FLOOR),
+                });
+            }
+            if ch.steady_only && self.reaches_trigger(&ch.curve) {
+                errs.push(ValidationError::TriggerOnSteadyChannel {
                     channel: name.clone(),
                     curve: ch.curve.clone(),
                 });
@@ -562,10 +569,9 @@ impl Config {
 }
 
 /// Only canonical `pwmN` names pass — `pwm01` parses to the same physical
-/// index as `pwm1` but would dodge every string comparison against
-/// [`PUMP_CHANNEL`] (pump floor, trigger ban) and let two channel entries
-/// alias one header. Requiring the name to round-trip through its parsed
-/// index makes name equality mean physical-header equality.
+/// index as `pwm1`, so two channel entries could alias one header and each
+/// declare its own floor for it. Requiring the name to round-trip through
+/// its parsed index makes name equality mean physical-header equality.
 fn is_pwm_name(name: &str) -> bool {
     name.strip_prefix("pwm")
         .and_then(|n| n.parse::<u32>().ok())
@@ -894,43 +900,46 @@ mod tests {
         )));
     }
 
-    #[test]
-    fn trigger_forbidden_on_pump_channel_directly_and_through_mix() {
-        // pwm1 binding a trigger directly.
-        let direct = format!(
-            "[sensors.cpu]\n            kind = \"hwmon\"\n            hwmon_name = \"k10temp\"\n            \
-             input = \"temp1_input\"\n            {}\n            \
-             [channels.pwm1]\n            hwmon_name = \"nct6799\"\n            curve = \"t\"\n            \
-             min_pwm = 80\n            smoothing_seconds = 5\n",
-            trigger_block(""),
-        );
-        assert!(errors_of(&direct).iter().any(|e| matches!(
-            e,
-            ValidationError::TriggerOnPumpChannel { channel, .. } if channel == "pwm1"
-        )));
-
-        // pwm1 binding a mix that reaches a trigger.
-        let via_mix = direct
-            .replace("curve = \"t\"", "curve = \"m\"")
-            .replace(
-                "[channels.pwm1]",
-                "[curves.m]\n            kind = \"mix\"\n            curves = [\"t\"]\n            [channels.pwm1]",
-            );
-        assert!(errors_of(&via_mix)
-            .iter()
-            .any(|e| matches!(e, ValidationError::TriggerOnPumpChannel { .. })));
+    /// base_toml's channel, rebound to the trigger curve `t` and declared
+    /// steady_only.
+    fn steady_only_on_trigger() -> String {
+        with_mix(
+            &base_toml().replace(
+                "curve = \"c\"\n            min_pwm",
+                "curve = \"t\"\n            steady_only = true\n            min_pwm",
+            ),
+            &trigger_block(""),
+        )
     }
 
     #[test]
-    fn trigger_allowed_on_non_pump_channel() {
-        let toml_str = with_mix(
-            &base_toml().replace(
-                "curve = \"c\"\n            min_pwm",
-                "curve = \"t\"\n            min_pwm",
-            ),
-            &trigger_block(""),
-        );
-        Config::from_toml_str(&toml_str).expect("trigger on pwm2 is fine");
+    fn trigger_forbidden_on_steady_only_channel_directly_and_through_mix() {
+        let direct = steady_only_on_trigger();
+        assert!(errors_of(&direct).iter().any(|e| matches!(
+            e,
+            ValidationError::TriggerOnSteadyChannel { channel, .. } if channel == "pwm2"
+        )));
+
+        // Reaching a trigger through a mix is the same ban.
+        let via_mix = direct
+            .replace("curve = \"t\"\n", "curve = \"m\"\n")
+            .replace(
+                "[channels.pwm2]",
+                "[curves.m]\n            kind = \"mix\"\n            curves = [\"t\"]\n            [channels.pwm2]",
+            );
+        assert!(errors_of(&via_mix)
+            .iter()
+            .any(|e| matches!(e, ValidationError::TriggerOnSteadyChannel { .. })));
+    }
+
+    #[test]
+    fn trigger_allowed_unless_the_channel_declares_steady_only() {
+        let toml_str = steady_only_on_trigger().replace("steady_only = true\n            ", "");
+        Config::from_toml_str(&toml_str).expect("a channel that declares nothing takes triggers");
+
+        // Not a name check any more: pwm1 without the declaration is fine.
+        let as_pwm1 = toml_str.replace("[channels.pwm2]", "[channels.pwm1]");
+        Config::from_toml_str(&as_pwm1).expect("pwm1 is not special by name");
     }
 
     #[test]
@@ -996,19 +1005,31 @@ mod tests {
     #[test]
     fn min_pwm_below_floor_rejected() {
         let toml_str = base_toml().replace("min_pwm = 70", "min_pwm = 30");
-        assert!(errors_of(&toml_str)
-            .iter()
-            .any(|e| matches!(e, ValidationError::MinPwmBelowFloor { min_pwm: 30, .. })));
+        assert!(errors_of(&toml_str).iter().any(|e| matches!(
+            e,
+            ValidationError::MinPwmBelowChannelFloor {
+                min_pwm: 30,
+                floor: 60,
+                ..
+            }
+        )));
+    }
+
+    /// base_toml declares no hard floor; give its channel one.
+    fn with_hard_floor(floor: u8) -> String {
+        base_toml().replace(
+            "min_pwm = 70",
+            &format!("min_pwm = 70\n            hard_min_pwm = {floor}"),
+        )
     }
 
     #[test]
-    fn pump_channel_min_pwm_floor_is_80() {
-        // pwm1 carries the AIO pump inline: 70 clears the generic floor
-        // but not the pump floor.
-        let toml_str = base_toml().replace("[channels.pwm2]", "[channels.pwm1]");
+    fn min_pwm_below_a_declared_hard_floor_rejected() {
+        // 70 clears the generic floor but not this channel's declaration.
+        let toml_str = with_hard_floor(80);
         assert!(errors_of(&toml_str).iter().any(|e| matches!(
             e,
-            ValidationError::MinPwmBelowPumpFloor {
+            ValidationError::MinPwmBelowChannelFloor {
                 min_pwm: 70,
                 floor: 80,
                 ..
@@ -1016,7 +1037,25 @@ mod tests {
         )));
 
         let ok = toml_str.replace("min_pwm = 70", "min_pwm = 80");
-        Config::from_toml_str(&ok).expect("pwm1 at the pump floor must be accepted");
+        Config::from_toml_str(&ok).expect("sitting on the declared floor is fine");
+    }
+
+    #[test]
+    fn hard_floor_below_the_stall_floor_rejected() {
+        assert!(errors_of(&with_hard_floor(40)).iter().any(|e| matches!(
+            e,
+            ValidationError::HardFloorBelowStallFloor {
+                hard_min_pwm: 40,
+                floor: 60,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn omitted_hard_min_pwm_is_the_stall_floor() {
+        let cfg = Config::from_toml_str(&base_toml()).unwrap();
+        assert_eq!(cfg.channels["pwm2"].hard_min_pwm, MIN_PWM_FLOOR);
     }
 
     #[test]
@@ -1029,19 +1068,13 @@ mod tests {
 
     #[test]
     fn non_canonical_pwm_alias_rejected() {
-        // `pwm01` would parse to physical index 1 — the pump header — while
-        // dodging the string checks against PUMP_CHANNEL (min_pwm 80 floor,
-        // trigger ban). It must die at the name check instead.
+        // `pwm01` parses to physical index 1 while looking like a distinct
+        // channel, so it could carry its own floor for a header another
+        // entry already declared. It must die at the name check.
         let toml_str = base_toml().replace("[channels.pwm2]", "[channels.pwm01]");
-        let errs = errors_of(&toml_str);
-        assert!(errs
+        assert!(errors_of(&toml_str)
             .iter()
             .any(|e| matches!(e, ValidationError::BadChannelName { .. })));
-        // And precisely because the name is rejected, the pump floor was
-        // *not* consulted — no half-validated alias slips through.
-        assert!(!errs
-            .iter()
-            .any(|e| matches!(e, ValidationError::MinPwmBelowPumpFloor { .. })));
 
         for name in ["pwm001", "pwm+1", "pwm 1", "pwm999999999999"] {
             let toml_str =
@@ -1056,14 +1089,18 @@ mod tests {
     }
 
     #[test]
-    fn pump_alias_cannot_duplicate_the_pump_channel() {
+    fn alias_cannot_duplicate_a_channel() {
         // pwm1 and pwm01 are distinct TOML keys but the same physical
-        // header; canonical-name validation makes the alias unrepresentable.
+        // header; canonical-name validation makes the alias unrepresentable,
+        // so the alias cannot undercut the floor the real entry declared.
         let toml_str = format!(
             "{}\n{}",
             base_toml()
                 .replace("[channels.pwm2]", "[channels.pwm1]")
-                .replace("min_pwm = 70", "min_pwm = 80"),
+                .replace(
+                    "min_pwm = 70",
+                    "min_pwm = 80\n            hard_min_pwm = 80"
+                ),
             r#"
             [channels.pwm01]
             hwmon_name = "nct6799"

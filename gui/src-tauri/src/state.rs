@@ -49,7 +49,10 @@ pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ChannelSettings {
+    pub label: Option<String>,
     pub min_pwm: u8,
+    pub hard_min_pwm: u8,
+    pub steady_only: bool,
     pub smoothing_seconds: u64,
     pub offset_pwm: i16,
 }
@@ -167,7 +170,10 @@ pub(crate) fn payload_from_config(
             (
                 name.clone(),
                 ChannelSettings {
+                    label: channel.label.clone(),
                     min_pwm: channel.min_pwm,
+                    hard_min_pwm: channel.hard_min_pwm,
+                    steady_only: channel.steady_only,
                     smoothing_seconds: channel.smoothing_seconds,
                     offset_pwm: channel.offset_pwm,
                 },

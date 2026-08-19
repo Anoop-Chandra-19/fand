@@ -20,7 +20,7 @@ import {
 import { AboutDialog } from "./AboutDialog";
 import { Dashboard } from "./Dashboard";
 import { HeaderBar } from "./HeaderBar";
-import { CHANNEL_LABELS } from "./hardwareLabels";
+import { channelLabel } from "./hardwareLabels";
 import { PreferencesDialog } from "./preferences/PreferencesDialog";
 import { applyAccent, loadAccent, type Accent } from "./preferences/accent";
 import { chartWindowMs, loadChartMinutes, saveChartMinutes } from "./preferences/storage";
@@ -178,7 +178,7 @@ function App() {
       {propsFor && config?.channel_settings[propsFor] && (
         <ChannelPropsDialog
           name={propsFor}
-          label={CHANNEL_LABELS[propsFor]}
+          label={channelLabel(propsFor, config.channel_settings[propsFor])}
           settings={config.channel_settings[propsFor]}
           boundCurve={channelCurves[propsFor]}
           curveNames={curveNames}
@@ -215,6 +215,7 @@ function App() {
           }}
           socketPath={socketPath}
           connected={connected}
+          channelSettings={config?.channel_settings ?? {}}
           onReloadConfig={async () => {
             try {
               await reloadDaemonConfig();

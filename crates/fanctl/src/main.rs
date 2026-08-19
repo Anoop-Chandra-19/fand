@@ -682,7 +682,7 @@ mod tests {
         assert_eq!(duty_percent(0), "0%");
         assert_eq!(duty_percent(255), "100%");
         assert_eq!(duty_percent(128), "50%");
-        // The pump-safety floor on pwm1.
+        // pwm1's declared floor on this machine (AIO pump inline).
         assert_eq!(duty_percent(80), "31%");
     }
 
