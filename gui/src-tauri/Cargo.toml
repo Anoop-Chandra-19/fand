@@ -1,6 +1,6 @@
 [package]
 name = "fand-gui"
-version = "1.0.0"
+version = "1.1.0"
 description = "Desktop dashboard for the fand fan control daemon"
 edition = "2021"
 license = "MIT"
