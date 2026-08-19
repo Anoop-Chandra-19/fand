@@ -15,13 +15,21 @@ This daemon writes to real fan hardware as root. Non-negotiable:
   with `pwm*_enable = 5` (firmware auto; verified restore value on NCT6799).
 - Sensor failure (read error, temp ≤ 0 °C, temp ≥ 115 °C) ⇒ write 255 to all
   controlled PWMs ⇒ restore auto ⇒ exit nonzero. Never loop on stale data.
-- min_pwm floor 60 on every channel; fans never stop (zero-RPM mode was
-  removed 2026-07-06 — the GPU's own driver handles GPU fan idle-stop, and
-  fand never controls GPU fans anyway).
-- **pwm1 carries the AIO pump inline** (Arctic Liquid Freezer II 360: pump +
-  VRM fan + 3 rad fans on one header, pump has no tach). Its min_pwm stays
-  ≥ 80 (~31% duty — at/above the firmware-auto idle of 77/255 this system
-  has proven safe). Both floors are enforced in `Config::validate`.
+- min_pwm floor 60 (`MIN_PWM_FLOOR`) on every channel; fans never stop
+  (zero-RPM mode was removed 2026-07-06 — the GPU's own driver handles GPU
+  fan idle-stop, and fand never controls GPU fans anyway).
+- **Channels declare their own hardware — no policy is keyed off a channel
+  name.** A channel that needs more than the generic floor declares
+  `hard_min_pwm` (defaults to 60, never below it); it may also declare
+  `steady_only` (bans trigger curves) and a `label`. `min_pwm` may never go
+  under the channel's floor, and a hot reload may raise a floor but never
+  lower one — lowering means restarting. `Config::validate` enforces the
+  floors; `Engine::reload` the no-lowering rule.
+- On this machine that means **pwm1 declares `hard_min_pwm = 80` and
+  `steady_only = true`**: the AIO pump rides that header inline (Arctic
+  Liquid Freezer II 360: pump + VRM fan + 3 rad fans, pump has no tach), and
+  80 (~31% duty) is at/above the firmware-auto idle of 77/255 this system
+  has proven safe. Never propose lowering it.
 - Resolve hwmon devices by `name` file at every start ("nct6799", "k10temp");
   indices are not stable across boots.
 - Never control GPU fans — the GPU is a temperature input only (via NVML).

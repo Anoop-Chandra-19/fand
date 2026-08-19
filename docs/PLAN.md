@@ -92,7 +92,7 @@ for each configured channel:
 - Signal handlers for SIGTERM/SIGINT trigger clean shutdown through the guard.
 - `std::panic::set_hook` (or catch_unwind at top level) also restores auto before aborting.
 - systemd `ExecStopPost=/usr/local/bin/fand --restore-auto` covers SIGKILL: a subcommand that just finds nct6799 and writes `pwmN_enable = 5` to all channels, then exits.
-- No zero-RPM mode (removed 2026-07-06 — it originally mimicked NVIDIA's idle fan stop, but the GPU's own driver does that and fand never controls GPU fans; motherboard-header fans should always run). min_pwm floor 60 on every channel, 80 on pwm1, both enforced in validation, so fans can't stall by accident.
+- No zero-RPM mode (removed 2026-07-06 — it originally mimicked NVIDIA's idle fan stop, but the GPU's own driver does that and fand never controls GPU fans; motherboard-header fans should always run). min_pwm floor 60 on every channel; a channel needing more declares its own `hard_min_pwm` (defaults to 60, never below it), enforced in validation, so fans can't stall by accident.
 
 ---
 
@@ -113,8 +113,9 @@ temperature source; a **channel** binds exactly one curve by name. Curve kinds:
 - **flat**: constant pwm.
 - **trigger** (phase 8b): two duties latched across a temp deadband — idle
   below idle_temp, load above load_temp, holding state in between (no
-  hunting); a crossing must persist response_seconds. Forbidden on pwm1
-  (step function, wrong for the pump). Fail-low first sample.
+  hunting); a crossing must persist response_seconds. Refused on channels
+  declaring `steady_only` (a step function is wrong for a pump). Fail-low
+  first sample.
 
 Per-channel **offset_pwm** (phase 8b): signed bias added to the curve output
 before the min_pwm..255 clamp, so the floor still wins.
@@ -157,13 +158,18 @@ curves = ["cpu_case", "gpu_case"]
 [channels.pwm1]
 hwmon_name = "nct6799"
 curve = "cpu_rad"
+label = "CPU radiator · AIO pump inline"
 min_pwm = 80
+hard_min_pwm = 80          # pump rides this header; never lower
+steady_only = true         # no trigger curves here
 smoothing_seconds = 12     # radiator thermal mass
 
 [channels.pwm2]
 hwmon_name = "nct6799"
 curve = "case_mix"
+label = "Case fans"
 min_pwm = 70
+hard_min_pwm = 60
 smoothing_seconds = 5
 ```
 
@@ -254,5 +260,5 @@ WantedBy=multi-user.target
 - No PWM write outside 0–255; no write to a channel not both configured and probed-live.
 - Every exit path (clean, signal, panic, SIGKILL-via-ExecStopPost) ends with `pwm*_enable = 5`.
 - Sensor failure ⇒ 255 everywhere ⇒ restore auto ⇒ exit nonzero. Never loop on stale data.
-- min_pwm floor 60 on every channel (80 on pwm1); no zero-RPM mode — fans never stop.
+- min_pwm floor 60 on every channel, plus each channel's declared `hard_min_pwm` (80 on pwm1 here); no zero-RPM mode — fans never stop.
 - hwmon devices resolved by `name` every start; indices are not stable across boots.

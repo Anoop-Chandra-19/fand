@@ -79,6 +79,7 @@ fn run(args: &Args) -> Result<()> {
     let cfg = Config::from_toml_str(&toml)
         .with_context(|| format!("loading config {}", args.config.display()))?;
     if args.check {
+        check_chips_exist(&cfg, Path::new(HWMON_ROOT))?;
         println!(
             "config OK: {} sensor(s), {} curve(s), {} channel(s)",
             cfg.sensors.len(),
@@ -122,6 +123,47 @@ fn run(args: &Args) -> Result<()> {
 
     engine.take_control()?;
     engine.run(&shutdown, &reload, &hub, &cmd_rx)
+}
+
+/// Every hwmon chip the config names must actually be present, or --check
+/// would bless a config describing someone else's machine and the failure
+/// would surface at first start instead. Read-only, and deliberately not a
+/// full liveness probe: --check must stay safe to run against a system
+/// where the daemon is already driving the fans.
+fn check_chips_exist(cfg: &Config, hwmon_root: &Path) -> Result<()> {
+    let chips = fand_hwmon::scan(hwmon_root)?;
+    let mut missing: Vec<&str> = Vec::new();
+    let mut named: Vec<&str> = cfg
+        .channels
+        .values()
+        .map(|c| c.hwmon_name.as_str())
+        .collect();
+    for sensor in cfg.sensors.values() {
+        if let fand_core::config::SensorConfig::Hwmon(h) = sensor {
+            named.push(h.hwmon_name.as_str());
+        }
+    }
+    named.sort_unstable();
+    named.dedup();
+    for name in named {
+        if !chips.iter().any(|c| c.name == name) {
+            missing.push(name);
+        }
+    }
+    if !missing.is_empty() {
+        bail!(
+            "no hwmon device named {} under {} — this config describes different hardware. \
+             Run `fanctl detect` to see what this machine has, or \
+             `fanctl detect --toml` to start a config for it",
+            missing
+                .iter()
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            hwmon_root.display(),
+        );
+    }
+    Ok(())
 }
 
 /// Standalone cleanup for systemd ExecStopPost: write pwmN_enable = 5 to

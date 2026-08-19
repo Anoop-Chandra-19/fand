@@ -234,7 +234,7 @@ export function NewCurveDialog({
                 onChange={setResponse}
               />
             </BoxedList>
-            <span className={hint}>not allowed on pwm1 (the pump header).</span>
+            <span className={hint}>refused on channels that declare steady_only.</span>
           </div>
         )}
 

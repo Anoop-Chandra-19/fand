@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/fand-core",
+    "crates/fand-hwmon",
     "crates/fand-proto",
     "crates/fand",
     "crates/fanctl",
@@ -13,12 +14,13 @@ members = [
 exclude = ["gui/src-tauri"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
 fand-core = { path = "crates/fand-core" }
+fand-hwmon = { path = "crates/fand-hwmon" }
 fand-proto = { path = "crates/fand-proto" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

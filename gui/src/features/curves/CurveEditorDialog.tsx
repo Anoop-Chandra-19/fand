@@ -770,7 +770,7 @@ function TriggerEditor({
           </BoxedList>
           <div className={hint}>
             Latches between the two duties: inside the deadband it holds its last state, so it
-            never oscillates. Not allowed on pwm1 (the pump header).
+            never oscillates. Refused on channels that declare steady_only.
           </div>
         </div>
         <DeleteCurveRow name={name} usedBy={usedBy} writes={writes} onDone={onDone} onError={setError} />

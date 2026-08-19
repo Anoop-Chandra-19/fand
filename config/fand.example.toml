@@ -50,8 +50,8 @@ kind = "mix"
 function = "max"
 curves = ["cpu_case", "gpu_case"]
 
-# Trigger curve (any channel except pwm1 — a step function is wrong for the
-# pump). Two duties latched across a temperature deadband: idle below
+# Trigger curve (rejected on any channel declaring steady_only — a step
+# function is wrong for a pump). Two duties latched across a deadband: idle below
 # idle_temp, load above load_temp, holding state in between so it never
 # hunts. A crossing must persist response_seconds before it flips. Bind it
 # to a channel to use it.
@@ -64,24 +64,34 @@ curves = ["cpu_case", "gpu_case"]
 #load_pwm = 200
 #response_seconds = 5      # a crossing must hold this long to flip (0 = instant)
 
+# A channel needing more than the generic 60 floor says so with hard_min_pwm,
+# and one needing steady control rather than step changes says steady_only.
+# Nothing is inferred from the channel's name. min_pwm is the operating floor
+# clients may move; it can never go under hard_min_pwm, and a running daemon
+# will not accept a config that lowers hard_min_pwm.
+#
 # pwm1: Arctic Liquid Freezer II 360 — pump + VRM fan + 3 rad fans all share
 # this one PWM signal; coolant thermal mass justifies the longer smoothing
 # window. Pump runs at its 800 RPM minimum below ~40% duty; firmware auto
-# idles this system at 77/255 (~30%) without issue, so min_pwm = 80 stays
-# at/above the observed-safe floor (the daemon rejects anything lower on
-# pwm1).
+# idles this system at 77/255 (~30%) without issue, so 80 is at/above the
+# observed-safe floor.
 [channels.pwm1]
 hwmon_name = "nct6799"
 curve = "cpu_rad"
+label = "CPU radiator · AIO pump inline"
 min_pwm = 80
+hard_min_pwm = 80
+steady_only = true
 smoothing_seconds = 12
 max_step_up = 10
 max_step_down = 3
 
 # pwm2: case fans (via Lancool 216 built-in controller, PWM passthrough).
+# Nothing here needs more than the generic floor, so no hard_min_pwm.
 [channels.pwm2]
 hwmon_name = "nct6799"
 curve = "case_mix"
+label = "Case fans"
 min_pwm = 70
 smoothing_seconds = 5
 max_step_up = 10

@@ -61,7 +61,13 @@ export type CurveInfo =
     };
 
 export interface ChannelSettings {
+  /** What the operator declared is wired here; may be absent. */
+  label: string | null;
   min_pwm: number;
+  /** The floor this channel declares. No client may write it. */
+  hard_min_pwm: number;
+  /** Declared steady-control-only: trigger curves are refused here. */
+  steady_only: boolean;
   smoothing_seconds: number;
   offset_pwm: number;
 }

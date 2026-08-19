@@ -14,31 +14,55 @@ GPU. A *mix* curve combines several curves and, by default, takes whichever
 is asking for the most airflow — so a hot GPU still spins the case fans up
 even when the CPU is idle.
 
-Your fans never stop. Every channel has a minimum speed it won't go below,
-and the daemon refuses configs that try to undercut it.
+Your fans never stop. Every channel declares the minimum speed its hardware
+needs — a header with a water pump wired inline needs a higher floor than one
+driving case fans — and the daemon refuses configs that try to undercut it,
+or to weaken a floor while it's running.
 
-> **Only works on one motherboard right now.** fand is written against an
-> ASRock B650E Taichi (NCT6799D sensor chip, Ryzen CPU, NVIDIA GPU) and the
-> fan channels on that board are effectively hardcoded. On any other machine
-> it will refuse to start or control the wrong things — don't run it yet.
-> Support for other boards is possible but hasn't been built.
+> **Only tested on one motherboard.** fand is developed against an ASRock
+> B650E Taichi (NCT6799D sensor chip, Ryzen CPU, NVIDIA GPU). Nothing in the
+> daemon is specific to that board any more — sensors, channels and their
+> safety floors all come from the config file — but no other hardware has
+> been tried, and the shipped example config describes this machine. Read it
+> and rewrite it for yours before enabling the service.
 
 ## Install
 
 ```fish
 cargo build --release
 sudo scripts/install.sh
-sudo systemctl enable --now fand
 ```
 
 The install script drops `fand` and `fanctl` in /usr/local/bin, sets up the
-systemd service, and writes a starter config to `/etc/fand/config.toml` if
-you don't already have one — it will never overwrite a config you've edited.
-It also creates a `fand` group and adds you to it, so log out and back in
-before using `fanctl`.
+systemd service, and installs a worked example to
+`/etc/fand/config.example.toml`. It never creates `/etc/fand/config.toml` —
+fan headers differ from machine to machine, and a config describing someone
+else's hardware is worse than none. It also creates a `fand` group and adds
+you to it, so log out and back in before using `fanctl`.
 
-Enabling the service is a separate step on purpose: look over the config and
-try things out first.
+Write your config from what your machine actually has:
+
+```fish
+fanctl detect                    # chips, fan headers, temperature inputs
+fanctl detect --toml > fand.toml # a starting config, marked up with TODOs
+$EDITOR fand.toml                # name each header; set hard_min_pwm if needed
+sudo install -Dm644 fand.toml /etc/fand/config.toml
+sudo fand --check                # confirms the hardware it names is really here
+```
+
+`detect` reads sysfs directly — no root, no running daemon. Its TODOs mark
+the things detection cannot know: what is plugged into each header, and
+whether anything there (a water pump sharing the header, a VRM fan) needs a
+floor above the generic minimum.
+
+Then try it before committing to it:
+
+```fish
+sudo fand --dry-run              # real sensors, no writes — Ctrl-C to stop
+sudo systemctl enable --now fand
+```
+
+Enabling the service is a separate step on purpose.
 
 To uninstall (your config is left alone):
 
@@ -51,6 +75,7 @@ sudo scripts/install.sh uninstall
 ```fish
 fanctl status        # temperatures, fan RPMs and speeds right now
 fanctl watch         # the same, live
+fanctl detect        # what hwmon hardware this machine has
 ```
 
 Editing curves is easiest in the GUI, but `fanctl` can do it too:
@@ -106,18 +131,21 @@ journalctl -u fand
 ## Development
 
 ```fish
-cargo test --workspace
-make ci                 # formatting, checks, tests, clippy
+just sync               # fetch all deps — run this first, safe to re-run
+just ci-all             # fmt, checks, tests, clippy, GUI frontend
+just                    # list every recipe
 ```
+
+`just ci` is the Rust-only subset if you don't want to wait on the frontend.
 
 Don't point a freshly built daemon at real hardware while the service is
 running — stop it first with `sudo systemctl stop fand`. For day-to-day work
 there are two sandboxes that touch nothing:
 
 ```fish
-make dev                # GUI plus a dry-run daemon: real sensors, no writes
-make dev-mock           # GUI plus a fake daemon with made-up data
-make dev-mock SCENARIO=heat-ramp     # also: normal, flappy, restart
+just dev                # GUI plus a dry-run daemon: real sensors, no writes
+just dev-mock           # GUI plus a fake daemon with made-up data
+just dev-mock heat-ramp # also: normal, flappy, restart
 ```
 
 Or by hand:

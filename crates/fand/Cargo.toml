@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 fand-core.workspace = true
+fand-hwmon.workspace = true
 fand-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true

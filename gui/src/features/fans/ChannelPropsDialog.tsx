@@ -7,8 +7,8 @@ import { dutyPercent } from "../pwm";
 
 /**
  * Channel properties — boxed-list rows with instant apply through the
- * daemon's validation. min_pwm is hard-floored per the safety invariants:
- * 60 everywhere, 80 on pwm1 (the AIO pump rides that header). There are
+ * daemon's validation. min_pwm stops at the floor the channel declares in
+ * config (hard_min_pwm); this dialog never writes that floor. There are
  * deliberately no zero-RPM controls — fans never stop.
  */
 export function ChannelPropsDialog({
@@ -46,8 +46,7 @@ export function ChannelPropsDialog({
           : null,
     );
   };
-  const isPump = name === "pwm1";
-  const floor = isPump ? 80 : 60;
+  const floor = settings.hard_min_pwm;
 
   return (
     <Dialog width={468} label={`${name} channel properties`} onClose={onClose}>
@@ -68,7 +67,7 @@ export function ChannelPropsDialog({
           />
           <SpinRow
             title="Min PWM"
-            subtitle={`${isPump ? "pump inline · floor 80" : "hard floor 60"} · = ${dutyPercent(settings.min_pwm)} % duty`}
+            subtitle={`hard floor ${floor} · = ${dutyPercent(settings.min_pwm)} % duty`}
             value={settings.min_pwm}
             min={floor}
             max={255}

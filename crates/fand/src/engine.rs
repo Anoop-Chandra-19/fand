@@ -57,6 +57,9 @@ struct Channel {
     /// Copied from config for override validation: the lowest PWM a client
     /// may pin this channel to.
     min_pwm: u8,
+    /// The header's declared safety floor, kept so a hot reload can refuse
+    /// to lower it.
+    hard_min_pwm: u8,
     /// Signed bias added to the curve output before the ramp (§8b).
     offset_pwm: i16,
 }
@@ -269,6 +272,7 @@ impl Engine {
                 ramp,
                 last_written: None,
                 min_pwm: ch.min_pwm,
+                hard_min_pwm: ch.hard_min_pwm,
                 offset_pwm: ch.offset_pwm,
             });
         }
@@ -380,6 +384,18 @@ impl Engine {
                         nch.name,
                         och.hwmon_name,
                         nch.hwmon_name
+                    );
+                }
+                // A running daemon can be talked up to a stricter floor but
+                // never down to a weaker one: lowering it means re-declaring
+                // what is on the header, which is a restart, not an edit.
+                if nch.hard_min_pwm < och.hard_min_pwm {
+                    bail!(
+                        "channel `{}`: hard_min_pwm lowered ({} → {}) — a running daemon will \
+                         not weaken a safety floor; edit the config file and restart fand",
+                        nch.name,
+                        och.hard_min_pwm,
+                        nch.hard_min_pwm
                     );
                 }
             }
@@ -734,9 +750,9 @@ impl Engine {
     }
 
     /// Validate and store an override. The floor check is the safety-
-    /// critical part: a channel can never be pinned below its min_pwm
-    /// (below 0 RPM territory for the pwm1 pump). Returns the clamped TTL
-    /// actually applied.
+    /// critical part: a channel can never be pinned below its min_pwm, which
+    /// itself can never sit below the header's declared hard_min_pwm.
+    /// Returns the clamped TTL actually applied.
     fn set_override(&mut self, channel: &str, pwm: u8, ttl_seconds: u64) -> Result<u64> {
         let ch = self.find_channel(channel)?;
         let floor = ch.min_pwm;
@@ -977,6 +993,7 @@ mod tests {
         hwmon_name = "nct6799"
         curve = "c"
         min_pwm = 70
+        hard_min_pwm = 60
         smoothing_seconds = 2
     "#;
 
@@ -1407,12 +1424,14 @@ mod tests {
         hwmon_name = "nct6799"
         curve = "c"
         min_pwm = 80
+        hard_min_pwm = 80
         smoothing_seconds = 2
 
         [channels.pwm2]
         hwmon_name = "nct6799"
         curve = "c"
         min_pwm = 70
+        hard_min_pwm = 60
         smoothing_seconds = 2
     "#;
 
@@ -1660,6 +1679,24 @@ mod tests {
     }
 
     #[test]
+    fn reload_refuses_to_lower_a_hard_floor_but_accepts_raising_it() {
+        let root = fake_sysfs();
+        let mut e = engine(&root);
+        e.take_control().unwrap();
+
+        let stricter = TEST_CONFIG.replace("hard_min_pwm = 60", "hard_min_pwm = 70");
+        e.reload(&stricter)
+            .expect("raising a hard floor is allowed");
+        assert_eq!(e.channels[0].hard_min_pwm, 70);
+
+        // TEST_CONFIG is now the weakening edit: a valid config on its own,
+        // illegal only against what the daemon is already running.
+        let err = e.reload(TEST_CONFIG).unwrap_err();
+        assert!(err.to_string().contains("hard_min_pwm lowered"), "{err:#}");
+        assert_eq!(e.channels[0].hard_min_pwm, 70, "old config still active");
+    }
+
+    #[test]
     fn aborted_reload_rolls_back_newly_switched_channels() {
         let root = fake_sysfs();
         // A third header on the nct so the reload adds two channels: pwm1
@@ -1684,6 +1721,7 @@ mod tests {
         hwmon_name = \"nct6799\"
         curve = \"c\"
         min_pwm = 70
+        hard_min_pwm = 60
         smoothing_seconds = 2
     "
         );
