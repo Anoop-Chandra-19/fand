@@ -19,6 +19,7 @@ import {
 } from "../features/fans/commands";
 import { AboutDialog } from "./AboutDialog";
 import { Dashboard } from "./Dashboard";
+import { HardwareDialog } from "./HardwareDialog";
 import { HeaderBar } from "./HeaderBar";
 import { channelLabel } from "./hardwareLabels";
 import { PreferencesDialog } from "./preferences/PreferencesDialog";
@@ -42,10 +43,11 @@ function App() {
   const [propsFor, setPropsFor] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [prefs, setPrefs] = useState(false);
+  const [hardware, setHardware] = useState(false);
   const [about, setAbout] = useState(false);
   // A disconnect closes the editing dialogs explicitly: their drafts were
   // against a daemon that is gone, and the config it restarts with may be
-  // different. Preferences/About are connection-independent and stay.
+  // different. Preferences/Hardware/About hold no drafts and stay.
   useEffect(() => {
     if (connected === false) {
       setEditing(null);
@@ -139,6 +141,7 @@ function App() {
         menuItems={[
           { label: "New curve", onClick: () => setCreating(true) },
           { label: "Preferences", onClick: () => setPrefs(true) },
+          { label: "Hardware & safety", onClick: () => setHardware(true) },
           { label: "About fand", onClick: () => setAbout(true) },
         ]}
       />
@@ -215,7 +218,6 @@ function App() {
           }}
           socketPath={socketPath}
           connected={connected}
-          channelSettings={config?.channel_settings ?? {}}
           onReloadConfig={async () => {
             try {
               await reloadDaemonConfig();
@@ -228,6 +230,13 @@ function App() {
             }
           }}
           onClose={() => setPrefs(false)}
+        />
+      )}
+
+      {hardware && (
+        <HardwareDialog
+          channelSettings={config?.channel_settings ?? {}}
+          onClose={() => setHardware(false)}
         />
       )}
 
