@@ -15,16 +15,21 @@ This daemon writes to real fan hardware as root. Non-negotiable:
   with `pwm*_enable = 5` (firmware auto; verified restore value on NCT6799).
 - Sensor failure (read error, temp ≤ 0 °C, temp ≥ 115 °C) ⇒ write 255 to all
   controlled PWMs ⇒ restore auto ⇒ exit nonzero. Never loop on stale data.
-- min_pwm floor 60 (`MIN_PWM_FLOOR`) on every channel; fans never stop
-  (zero-RPM mode was removed 2026-07-06 — the GPU's own driver handles GPU
-  fan idle-stop, and fand never controls GPU fans anyway).
+- **The floor is the operator's, not ours.** `DEFAULT_HARD_MIN_PWM` (60) is
+  what a channel gets when it declares no `hard_min_pwm`; it is a default,
+  never a bound. A declared floor may be anything down to 0, which lets the
+  fan stop. Do not add rails that reject a value the operator chose, and do
+  not reintroduce the old bound without asking.
 - **Channels declare their own hardware — no policy is keyed off a channel
-  name.** A channel that needs more than the generic floor declares
-  `hard_min_pwm` (defaults to 60, never below it); it may also declare
-  `steady_only` (bans trigger curves) and a `label`. `min_pwm` may never go
-  under the channel's floor, and a hot reload may raise a floor but never
-  lower one — lowering means restarting. `Config::validate` enforces the
-  floors; `Engine::reload` the no-lowering rule.
+  name.** A channel may declare `hard_min_pwm`, `start_pwm`, `steady_only`
+  (bans trigger curves and calibration sweeps) and a `label`. The only floor
+  rule left in `Config::validate` is `min_pwm >= hard_min_pwm`, which catches
+  a typo in the operator's own two numbers. Floors hot-apply in both
+  directions.
+- A channel that can stop needs `start_pwm`: `fand_core::Spinup` writes it
+  straight past the ramp when the tach reads 0, escalates to 255 once after
+  `SPINUP_PATIENCE`, then faults the channel back to firmware auto and
+  reports `mode = "faulted"` until a reload re-arms it.
 - On this machine that means **pwm1 declares `hard_min_pwm = 80` and
   `steady_only = true`**: the AIO pump rides that header inline (Arctic
   Liquid Freezer II 360: pump + VRM fan + 3 rad fans, pump has no tach), and

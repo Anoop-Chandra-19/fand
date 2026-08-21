@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use fand_core::config::SensorConfig;
-use fand_core::{apply_offset, window_ticks, Config, CurveTree, Ramp, RampConfig};
+use fand_core::{
+    apply_offset, window_ticks, Config, CurveTree, Ramp, RampConfig, Spinup, SpinupOutcome,
+};
 use fand_proto::{
     ChannelStatus, Command, ConfigVersion, Persistence, Response, ResponseData, SetConfigResult,
     Status,
@@ -52,16 +54,16 @@ struct Channel {
     /// The channel's bound curve, resolved into an owned tree (smoothing
     /// state lives inside the graph nodes).
     tree: CurveTree,
-    ramp: Ramp,
+    spinup: Spinup,
     last_written: Option<u8>,
     /// Copied from config for override validation: the lowest PWM a client
     /// may pin this channel to.
     min_pwm: u8,
-    /// The header's declared safety floor, kept so a hot reload can refuse
-    /// to lower it.
-    hard_min_pwm: u8,
     /// Signed bias added to the curve output before the ramp (§8b).
     offset_pwm: i16,
+    /// The fan would not start. The header is back on firmware auto and
+    /// this channel writes nothing until a reload rebuilds it.
+    faulted: bool,
 }
 
 /// A client-requested pin: the channel follows `pwm` (through the ramp)
@@ -104,6 +106,12 @@ fn park_unrestored(name: &str, dev: &HwmonDevice, pwm_index: u32) -> UnrestoredC
 /// Longest allowed override TTL; a forgotten override must always hand
 /// control back to the curves eventually.
 const MAX_OVERRIDE_TTL_S: u64 = 3600;
+
+/// How long a stopped fan gets to answer `start_pwm` before the full-blast
+/// rescue, and again before the channel faults. Wall clock, not ticks:
+/// `tick_seconds` is configurable and has nothing to do with how long a fan
+/// takes to spin up.
+const SPINUP_PATIENCE: Duration = Duration::from_secs(10);
 
 pub struct Engine {
     devices: BTreeMap<String, HwmonDevice>,
@@ -250,14 +258,18 @@ impl Engine {
             let initial = dev
                 .read_pwm(pwm_index)
                 .with_context(|| format!("channel `{name}`: reading initial pwm"))?;
-            let ramp = Ramp::new(
-                RampConfig {
-                    min_pwm: ch.min_pwm,
-                    max_step_up: ch.max_step_up,
-                    max_step_down: ch.max_step_down,
-                    deadband: ch.deadband,
-                },
-                initial,
+            let spinup = Spinup::new(
+                Ramp::new(
+                    RampConfig {
+                        min_pwm: ch.min_pwm,
+                        max_step_up: ch.max_step_up,
+                        max_step_down: ch.max_step_down,
+                        deadband: ch.deadband,
+                    },
+                    initial,
+                ),
+                ch.start_pwm,
+                SPINUP_PATIENCE,
             );
 
             eprintln!(
@@ -269,11 +281,11 @@ impl Engine {
                 hwmon_name: ch.hwmon_name.clone(),
                 pwm_index,
                 tree,
-                ramp,
+                spinup,
                 last_written: None,
                 min_pwm: ch.min_pwm,
-                hard_min_pwm: ch.hard_min_pwm,
                 offset_pwm: ch.offset_pwm,
+                faulted: false,
             });
         }
 
@@ -384,18 +396,6 @@ impl Engine {
                         nch.name,
                         och.hwmon_name,
                         nch.hwmon_name
-                    );
-                }
-                // A running daemon can be talked up to a stricter floor but
-                // never down to a weaker one: lowering it means re-declaring
-                // what is on the header, which is a restart, not an edit.
-                if nch.hard_min_pwm < och.hard_min_pwm {
-                    bail!(
-                        "channel `{}`: hard_min_pwm lowered ({} → {}) — a running daemon will \
-                         not weaken a safety floor; edit the config file and restart fand",
-                        nch.name,
-                        och.hard_min_pwm,
-                        nch.hard_min_pwm
                     );
                 }
             }
@@ -797,7 +797,22 @@ impl Engine {
         let temps = read_temps(&self.sensors, &self.devices, self.gpu.as_ref())?;
         let now = Instant::now();
         let mut channel_status = BTreeMap::new();
+        let mut newly_faulted = Vec::new();
         for ch in &mut self.channels {
+            if ch.faulted {
+                let rpm = self.devices[&ch.hwmon_name].read_fan_rpm(ch.pwm_index)?;
+                channel_status.insert(
+                    ch.name.clone(),
+                    ChannelStatus {
+                        rpm,
+                        current_pwm: 0,
+                        target_pwm: 0,
+                        mode: "faulted".to_string(),
+                        override_remaining_s: None,
+                    },
+                );
+                continue;
+            }
             // The curve tree is evaluated even under an override: the
             // smoothing windows stay warm, and status keeps reporting what
             // the channel would do on its own. The per-channel offset is
@@ -821,7 +836,42 @@ impl Engine {
                 }
                 None => (raw_target, "curve", None),
             };
-            let pwm = ch.ramp.step(ramp_target);
+            // Read the tach before deciding: the spin-up needs to know
+            // whether the fan is actually turning.
+            let rpm = self.devices[&ch.hwmon_name]
+                .read_fan_rpm(ch.pwm_index)
+                .with_context(|| format!("channel `{}`: reading rpm", ch.name))?;
+
+            let pwm = match ch.spinup.step(ramp_target, rpm, now) {
+                SpinupOutcome::Running(pwm) => pwm,
+                SpinupOutcome::Starting(pwm) => {
+                    eprintln!(
+                        "fand: {}: fan reads 0 rpm at a duty of {ramp_target} — forcing pwm {pwm}",
+                        ch.name
+                    );
+                    pwm
+                }
+                SpinupOutcome::Faulted => {
+                    eprintln!(
+                        "fand: {}: fan never started, even at full — handing the header back \
+                         to firmware auto (a config reload re-arms it)",
+                        ch.name
+                    );
+                    ch.faulted = true;
+                    newly_faulted.push(ch.name.clone());
+                    channel_status.insert(
+                        ch.name.clone(),
+                        ChannelStatus {
+                            rpm,
+                            current_pwm: 0,
+                            target_pwm: raw_target,
+                            mode: "faulted".to_string(),
+                            override_remaining_s: None,
+                        },
+                    );
+                    continue;
+                }
+            };
 
             if ch.last_written != Some(pwm) {
                 if self.dry_run {
@@ -836,9 +886,6 @@ impl Engine {
                 ch.last_written = Some(pwm);
             }
 
-            let rpm = self.devices[&ch.hwmon_name]
-                .read_fan_rpm(ch.pwm_index)
-                .with_context(|| format!("channel `{}`: reading rpm", ch.name))?;
             channel_status.insert(
                 ch.name.clone(),
                 ChannelStatus {
@@ -850,12 +897,39 @@ impl Engine {
                 },
             );
         }
+
+        for name in newly_faulted {
+            self.overrides.remove(&name);
+            self.release_to_firmware(&name);
+        }
+
         Ok(Status {
             temps,
             channels: channel_status,
             config_generation: self.config_generation,
             instance: self.instance,
         })
+    }
+
+    /// Hand one channel's header back to firmware auto, mid-run. A failed
+    /// hand-back parks the header at full and keeps it on the exit restore
+    /// list, exactly as a failed reload hand-back does.
+    fn release_to_firmware(&mut self, name: &str) {
+        let Some(ch) = self.channels.iter().find(|c| c.name == name) else {
+            return;
+        };
+        if self.dry_run {
+            eprintln!("fand: [dry-run] would restore firmware auto on {name}");
+            return;
+        }
+        let dev = &self.devices[&ch.hwmon_name];
+        if let Err(e) = dev.write_pwm_enable(ch.pwm_index, FIRMWARE_AUTO) {
+            eprintln!("fand: FAILED to restore firmware auto on faulted {name}: {e:#}");
+            let u = park_unrestored(name, dev, ch.pwm_index);
+            if !self.unrestored.contains(&u) {
+                self.unrestored.push(u);
+            }
+        }
     }
 
     /// Best effort: full duty on every controlled channel. Restoring
@@ -1678,22 +1752,44 @@ mod tests {
         );
     }
 
+    /// The timing lives in `fand_core::Spinup` and is unit-tested there;
+    /// this proves the engine feeds it the tach and puts the kick on the
+    /// hardware instead of the ramp's value.
     #[test]
-    fn reload_refuses_to_lower_a_hard_floor_but_accepts_raising_it() {
+    fn a_stalled_fan_gets_the_start_pwm_written_to_it() {
+        let root = fake_sysfs();
+        let cfg_text = TEST_CONFIG.replace(
+            "smoothing_seconds = 2",
+            "start_pwm = 200\n        smoothing_seconds = 2",
+        );
+        let cfg = Config::from_toml_str(&cfg_text).unwrap();
+        let mut e = Engine::from_config(&cfg, &cfg_text, root.path(), false).unwrap();
+        e.take_control().unwrap();
+        fs::write(root.path().join("hwmon0").join("fan2_input"), "0\n").unwrap();
+
+        let status = e.tick_once().unwrap();
+        assert_eq!(read(&root, "pwm2"), "200", "kicked, not ramped");
+        assert_eq!(status.channels["pwm2"].mode, "curve");
+        assert_eq!(read(&root, "pwm2_enable"), "1", "still ours");
+    }
+
+    /// v1.2: floors hot-apply in both directions. Lowering one used to be
+    /// refused outright, which would have rejected calibration's own output.
+    #[test]
+    fn reload_moves_a_hard_floor_either_way() {
         let root = fake_sysfs();
         let mut e = engine(&root);
         e.take_control().unwrap();
 
         let stricter = TEST_CONFIG.replace("hard_min_pwm = 60", "hard_min_pwm = 70");
-        e.reload(&stricter)
-            .expect("raising a hard floor is allowed");
-        assert_eq!(e.channels[0].hard_min_pwm, 70);
+        e.reload(&stricter).expect("raising a floor applies");
+        assert_eq!(e.channels[0].min_pwm, 70);
 
-        // TEST_CONFIG is now the weakening edit: a valid config on its own,
-        // illegal only against what the daemon is already running.
-        let err = e.reload(TEST_CONFIG).unwrap_err();
-        assert!(err.to_string().contains("hard_min_pwm lowered"), "{err:#}");
-        assert_eq!(e.channels[0].hard_min_pwm, 70, "old config still active");
+        let looser = TEST_CONFIG
+            .replace("hard_min_pwm = 60", "hard_min_pwm = 20")
+            .replace("min_pwm = 70", "min_pwm = 25");
+        e.reload(&looser).expect("lowering a floor also applies");
+        assert_eq!(e.channels[0].min_pwm, 25);
     }
 
     #[test]

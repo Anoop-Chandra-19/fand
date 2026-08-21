@@ -64,8 +64,10 @@ export interface ChannelSettings {
   /** What the operator declared is wired here; may be absent. */
   label: string | null;
   min_pwm: number;
-  /** The floor this channel declares. No client may write it. */
+  /** The floor this channel declares. May be 0, letting the fan stop. */
   hard_min_pwm: number;
+  /** What it takes to restart this fan once it has stopped. */
+  start_pwm: number;
   /** Declared steady-control-only: trigger curves are refused here. */
   steady_only: boolean;
   smoothing_seconds: number;

@@ -19,6 +19,7 @@ import {
 } from "../features/fans/commands";
 import { AboutDialog } from "./AboutDialog";
 import { Dashboard } from "./Dashboard";
+import { HardwareDialog } from "./HardwareDialog";
 import { HeaderBar } from "./HeaderBar";
 import { channelLabel } from "./hardwareLabels";
 import { PreferencesDialog } from "./preferences/PreferencesDialog";
@@ -42,10 +43,11 @@ function App() {
   const [propsFor, setPropsFor] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [prefs, setPrefs] = useState(false);
+  const [hardware, setHardware] = useState(false);
   const [about, setAbout] = useState(false);
   // A disconnect closes the editing dialogs explicitly: their drafts were
   // against a daemon that is gone, and the config it restarts with may be
-  // different. Preferences/About are connection-independent and stay.
+  // different. Preferences/Hardware/About hold no drafts and stay.
   useEffect(() => {
     if (connected === false) {
       setEditing(null);
@@ -88,6 +90,11 @@ function App() {
   const overriding = latest
     ? Object.entries(latest.channels).filter(([, c]) => c.mode === "override")
     : [];
+  const faulted = latest
+    ? Object.entries(latest.channels)
+        .filter(([, c]) => c.mode === "faulted")
+        .map(([n]) => n)
+    : [];
 
   const handleSetChannelCurve = (channel: string, curve: string) => {
     void setChannelCurve(channel, curve).then(({ error, warning }) => {
@@ -122,6 +129,12 @@ function App() {
         fand daemon unreachable: fan state unknown from here; if the daemon stopped, firmware
         auto has the fans
       </Banner>
+    ) : faulted.length > 0 ? (
+      <Banner tone="error">
+        {faulted.join(", ")} would not start and {faulted.length === 1 ? "is" : "are"} back
+        under firmware auto; fand is not driving {faulted.length === 1 ? "it" : "them"}. Free
+        the fan, then reload the config to re-arm.
+      </Banner>
     ) : overriding.length > 0 ? (
       <Banner tone="warning" action="Cancel" onAction={cancelOverrides}>
         Manual override active on {overriding.map(([n]) => n).join(", ")}; curve control paused
@@ -139,6 +152,7 @@ function App() {
         menuItems={[
           { label: "New curve", onClick: () => setCreating(true) },
           { label: "Preferences", onClick: () => setPrefs(true) },
+          { label: "Hardware & safety", onClick: () => setHardware(true) },
           { label: "About fand", onClick: () => setAbout(true) },
         ]}
       />
@@ -215,7 +229,6 @@ function App() {
           }}
           socketPath={socketPath}
           connected={connected}
-          channelSettings={config?.channel_settings ?? {}}
           onReloadConfig={async () => {
             try {
               await reloadDaemonConfig();
@@ -228,6 +241,13 @@ function App() {
             }
           }}
           onClose={() => setPrefs(false)}
+        />
+      )}
+
+      {hardware && (
+        <HardwareDialog
+          channelSettings={config?.channel_settings ?? {}}
+          onClose={() => setHardware(false)}
         />
       )}
 

@@ -22,7 +22,7 @@ pub mod trigger;
 pub use channel_edit::{
     set_channel_curve, set_min_pwm, set_offset_pwm, set_smoothing_seconds, ChannelEditError,
 };
-pub use config::{Config, ConfigError, MixFunction, ValidationError, MIN_PWM_FLOOR};
+pub use config::{Config, ConfigError, MixFunction, ValidationError, DEFAULT_HARD_MIN_PWM};
 pub use curve::{Curve, CurveError};
 pub use curve_edit::{
     add_mix_member, create_flat_curve, create_graph_curve, create_mix_curve, create_trigger_curve,
@@ -31,6 +31,6 @@ pub use curve_edit::{
 };
 pub use eval::{CurveTree, EvalError, TreeError};
 pub use hysteresis::InputFilter;
-pub use ramp::{apply_offset, Ramp, RampConfig};
+pub use ramp::{apply_offset, Ramp, RampConfig, Spinup, SpinupOutcome};
 pub use smoothing::{window_ticks, RollingAverage};
 pub use trigger::TriggerLatch;

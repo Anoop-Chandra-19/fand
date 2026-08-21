@@ -260,5 +260,5 @@ WantedBy=multi-user.target
 - No PWM write outside 0–255; no write to a channel not both configured and probed-live.
 - Every exit path (clean, signal, panic, SIGKILL-via-ExecStopPost) ends with `pwm*_enable = 5`.
 - Sensor failure ⇒ 255 everywhere ⇒ restore auto ⇒ exit nonzero. Never loop on stale data.
-- min_pwm floor 60 on every channel, plus each channel's declared `hard_min_pwm` (80 on pwm1 here); no zero-RPM mode — fans never stop.
+- Each channel's floor is its own declared `hard_min_pwm` (80 on pwm1 here); `DEFAULT_HARD_MIN_PWM` (60) applies only when a channel declares nothing, and a declared floor may go to 0. A channel that can stop needs `start_pwm` to restart it.
 - hwmon devices resolved by `name` every start; indices are not stable across boots.

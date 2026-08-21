@@ -63,8 +63,13 @@ export function ChannelCard({
   onProps: () => void;
 }) {
   const overriding = channel.mode === "override";
+  const faulted = channel.mode === "faulted";
   const curve = boundCurve ? curves[boundCurve] : undefined;
-  const sparkColor = overriding ? "var(--color-warning)" : "var(--color-accent)";
+  const sparkColor = faulted
+    ? "var(--color-error)"
+    : overriding
+      ? "var(--color-warning)"
+      : "var(--color-accent)";
   return (
     <Card className="flex flex-col gap-3.25">
       <header className="flex items-start justify-between gap-2">
@@ -73,7 +78,9 @@ export function ChannelCard({
           <div className="mt-px text-[0.82rem] text-dim">{label ?? ""}</div>
         </div>
         <div className="flex items-center gap-1">
-          {overriding ? (
+          {faulted ? (
+            <Badge tone="error">faulted</Badge>
+          ) : overriding ? (
             <Badge tone="warning">
               override{channel.override_remaining_s !== undefined
                 ? ` · ${channel.override_remaining_s}s`

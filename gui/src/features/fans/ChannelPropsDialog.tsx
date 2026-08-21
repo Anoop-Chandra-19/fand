@@ -6,10 +6,10 @@ import type { WriteResult } from "../../api/invokeWrite";
 import { dutyPercent } from "../pwm";
 
 /**
- * Channel properties — boxed-list rows with instant apply through the
+ * Channel properties: boxed-list rows with instant apply through the
  * daemon's validation. min_pwm stops at the floor the channel declares in
- * config (hard_min_pwm); this dialog never writes that floor. There are
- * deliberately no zero-RPM controls — fans never stop.
+ * config (hard_min_pwm), which may itself be 0 on a channel whose fan is
+ * allowed to stop. This dialog never writes that floor.
  */
 export function ChannelPropsDialog({
   name,
@@ -67,7 +67,11 @@ export function ChannelPropsDialog({
           />
           <SpinRow
             title="Min PWM"
-            subtitle={`hard floor ${floor} · = ${dutyPercent(settings.min_pwm)} % duty`}
+            subtitle={
+              floor === 0
+                ? `${dutyPercent(settings.min_pwm)} % duty · 0 lets this fan stop`
+                : `hard floor ${floor} · = ${dutyPercent(settings.min_pwm)} % duty`
+            }
             value={settings.min_pwm}
             min={floor}
             max={255}

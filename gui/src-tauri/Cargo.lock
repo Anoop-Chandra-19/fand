@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "fand-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "serde",
  "thiserror 2.0.18",
@@ -730,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "fand-gui"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "fand-core",
  "fand-hwmon",
@@ -743,7 +743,7 @@ dependencies = [
 
 [[package]]
 name = "fand-hwmon"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "fand-proto"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "serde",
  "serde_json",
