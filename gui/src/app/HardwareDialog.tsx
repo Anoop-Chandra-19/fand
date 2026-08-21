@@ -123,7 +123,7 @@ export function HardwareDialog({
 
         <Group
           title="Controlled headers"
-          description="Each channel declares in the daemon's config what its hardware needs. Min PWM can be raised from this app, never taken below the declared floor — that edit is a config file change and a restart."
+          description="Each channel declares in the daemon's config what its hardware needs. Min PWM can be moved from this app but never below the declared floor; the floor itself is a config file edit, and applies on reload."
         >
           <BoxedList>
             {channels.length === 0 ? (
@@ -137,13 +137,22 @@ export function HardwareDialog({
                     <>
                       {channelLabel(name, s) ?? "unlabelled"}
                       {s.steady_only && (
-                        <span className="block">steady control only · trigger curves refused</span>
+                        <span className="block">
+                          steady control only · trigger curves and sweeps refused
+                        </span>
+                      )}
+                      {s.hard_min_pwm === 0 && (
+                        <span className="block">
+                          may stop · restarts at pwm {s.start_pwm}
+                        </span>
                       )}
                     </>
                   }
                   trailing={
                     <span className={`numeric ${dimValue}`}>
-                      floor {s.hard_min_pwm} · {dutyPercent(s.hard_min_pwm)} %
+                      {s.hard_min_pwm === 0
+                        ? "no floor"
+                        : `floor ${s.hard_min_pwm} · ${dutyPercent(s.hard_min_pwm)} %`}
                     </span>
                   }
                 />
@@ -163,13 +172,9 @@ export function HardwareDialog({
               trailing={<span className={`numeric ${dimValue}`}>115 °C</span>}
             />
             <ActionRow
-              title="Fans never stop"
-              subtitle="no channel's floor may go below this, whatever it declares"
-              trailing={
-                <span className={`numeric ${dimValue}`}>
-                  60 · {dutyPercent(60)} %
-                </span>
-              }
+              title="Stopped fans are restarted"
+              subtitle="a fan reading 0 rpm when it should be turning is forced to its start PWM, then to full; a fan that still will not turn goes back to the BIOS"
+              trailing={<span className={dimValue}>automatic</span>}
             />
             <ActionRow
               title="On exit"

@@ -64,11 +64,17 @@ curves = ["cpu_case", "gpu_case"]
 #load_pwm = 200
 #response_seconds = 5      # a crossing must hold this long to flip (0 = instant)
 
-# A channel needing more than the generic 60 floor says so with hard_min_pwm,
-# and one needing steady control rather than step changes says steady_only.
-# Nothing is inferred from the channel's name. min_pwm is the operating floor
-# clients may move; it can never go under hard_min_pwm, and a running daemon
-# will not accept a config that lowers hard_min_pwm.
+# hard_min_pwm is the floor this header's hardware needs. Declare it and it
+# is yours: fand only supplies 60 when a channel says nothing, and that is a
+# default, not a limit. A channel needing steady control rather than step
+# changes says steady_only. Nothing is inferred from the channel's name.
+#
+# min_pwm is the operating floor clients may move; it can never go under
+# hard_min_pwm. Both apply on reload, in either direction.
+#
+# hard_min_pwm = 0 lets the fan stop entirely. Pair it with start_pwm, the
+# duty that gets it turning again from rest: the ramp alone cannot, and a
+# fan that will not restart is handed back to firmware auto.
 #
 # pwm1: Arctic Liquid Freezer II 360 — pump + VRM fan + 3 rad fans all share
 # this one PWM signal; coolant thermal mass justifies the longer smoothing
@@ -87,7 +93,8 @@ max_step_up = 10
 max_step_down = 3
 
 # pwm2: case fans (via Lancool 216 built-in controller, PWM passthrough).
-# Nothing here needs more than the generic floor, so no hard_min_pwm.
+# Undeclared, so this channel takes the 60 default. `fanctl calibrate` can
+# measure what these fans actually need and replace it.
 [channels.pwm2]
 hwmon_name = "nct6799"
 curve = "case_mix"

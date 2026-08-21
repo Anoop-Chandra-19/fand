@@ -706,9 +706,10 @@ fn print_status(status: &Status) {
         "CHANNEL", "RPM", "DUTY", "TARGET"
     );
     for (name, ch) in &status.channels {
-        let mode = match ch.override_remaining_s {
-            Some(s) => format!("override ({s}s left)"),
-            None => ch.mode.clone(),
+        let mode = match (ch.mode.as_str(), ch.override_remaining_s) {
+            (_, Some(s)) => format!("override ({s}s left)"),
+            ("faulted", _) => "faulted (fan never started; firmware auto)".to_string(),
+            _ => ch.mode.clone(),
         };
         println!(
             "{:<10}{:>6}{:>7}{:>8}  {}",

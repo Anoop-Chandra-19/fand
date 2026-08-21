@@ -90,6 +90,11 @@ function App() {
   const overriding = latest
     ? Object.entries(latest.channels).filter(([, c]) => c.mode === "override")
     : [];
+  const faulted = latest
+    ? Object.entries(latest.channels)
+        .filter(([, c]) => c.mode === "faulted")
+        .map(([n]) => n)
+    : [];
 
   const handleSetChannelCurve = (channel: string, curve: string) => {
     void setChannelCurve(channel, curve).then(({ error, warning }) => {
@@ -123,6 +128,12 @@ function App() {
       <Banner tone="error">
         fand daemon unreachable: fan state unknown from here; if the daemon stopped, firmware
         auto has the fans
+      </Banner>
+    ) : faulted.length > 0 ? (
+      <Banner tone="error">
+        {faulted.join(", ")} would not start and {faulted.length === 1 ? "is" : "are"} back
+        under firmware auto; fand is not driving {faulted.length === 1 ? "it" : "them"}. Free
+        the fan, then reload the config to re-arm.
       </Banner>
     ) : overriding.length > 0 ? (
       <Banner tone="warning" action="Cancel" onAction={cancelOverrides}>

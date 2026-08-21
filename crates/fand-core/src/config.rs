@@ -6,18 +6,20 @@
 //!
 //! Validation rejects: unsorted curve points, pwm out of 0–255, unknown
 //! sensor/curve references anywhere in a curve tree, mix cycles, and
-//! min_pwm below the channel's floor — [`MIN_PWM_FLOOR`] by default, or a
-//! higher `hard_min_pwm` the channel declares for its own hardware. Fans
-//! never stop: there is no zero-RPM mode.
+//! min_pwm below the `hard_min_pwm` the channel declares for its own
+//! hardware. The floor itself is the operator's to choose; fand supplies
+//! [`DEFAULT_HARD_MIN_PWM`] only when a channel declares nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Fans may stall below this duty. The bound under every per-channel
-/// `hard_min_pwm` declaration — a channel may raise its floor, never lower it.
-pub const MIN_PWM_FLOOR: u8 = 60;
+/// Floor handed to a channel that declares no `hard_min_pwm`. Most fans
+/// stall somewhere below this, so it is a safe thing not to know. It is a
+/// default, never a bound: a channel that has been measured, or whose
+/// operator simply knows better, may declare anything down to 0.
+pub const DEFAULT_HARD_MIN_PWM: u8 = 60;
 
 /// Hysteresis wider than this is a config mistake, not a preference — the
 /// whole useful curve range is only ~40 °C.
@@ -30,7 +32,7 @@ fn default_tick() -> u64 {
     2
 }
 fn default_floor() -> u8 {
-    MIN_PWM_FLOOR
+    DEFAULT_HARD_MIN_PWM
 }
 fn default_step_up() -> u8 {
     10
@@ -202,12 +204,15 @@ pub struct ChannelConfig {
     /// and 255.
     #[serde(default = "default_floor")]
     pub min_pwm: u8,
-    /// The safety floor this header's hardware needs, for the headers that
-    /// need more than the generic one. No client may write it and a running
-    /// daemon will not accept a lower one.
+    /// The floor this header's hardware needs, declared or measured. May be
+    /// 0, which lets the fan stop.
     #[serde(default = "default_floor")]
     pub hard_min_pwm: u8,
-    /// Bans trigger curves (and, later, calibration sweeps) here.
+    /// What it takes to break a stopped fan out of static friction, written
+    /// straight past the ramp. Inert unless the fan actually reaches 0 rpm.
+    #[serde(default = "default_floor")]
+    pub start_pwm: u8,
+    /// Bans trigger curves and calibration sweeps here.
     #[serde(default)]
     pub steady_only: bool,
     pub smoothing_seconds: u64,
@@ -274,19 +279,13 @@ pub enum ValidationError {
     TriggerOnSteadyChannel { channel: String, curve: String },
     #[error("channel `{channel}`: offset_pwm {offset} out of range -255..=255")]
     OffsetOutOfRange { channel: String, offset: i16 },
-    #[error("channel `{channel}`: min_pwm {min_pwm} is below this channel's floor {floor}")]
+    #[error(
+        "channel `{channel}`: min_pwm {min_pwm} is below its own hard_min_pwm {floor}; \
+         one of the two is a typo"
+    )]
     MinPwmBelowChannelFloor {
         channel: String,
         min_pwm: u8,
-        floor: u8,
-    },
-    #[error(
-        "channel `{channel}`: hard_min_pwm {hard_min_pwm} is below the stall floor {floor} \
-         — a channel may raise its floor above it, never lower it"
-    )]
-    HardFloorBelowStallFloor {
-        channel: String,
-        hard_min_pwm: u8,
         floor: u8,
     },
     #[error("channel `{channel}`: max_step_up and max_step_down must be >= 1")]
@@ -355,18 +354,11 @@ impl Config {
                     curve: ch.curve.clone(),
                 });
             }
-            if ch.hard_min_pwm < MIN_PWM_FLOOR {
-                errs.push(ValidationError::HardFloorBelowStallFloor {
-                    channel: name.clone(),
-                    hard_min_pwm: ch.hard_min_pwm,
-                    floor: MIN_PWM_FLOOR,
-                });
-            }
-            if ch.min_pwm < ch.hard_min_pwm.max(MIN_PWM_FLOOR) {
+            if ch.min_pwm < ch.hard_min_pwm {
                 errs.push(ValidationError::MinPwmBelowChannelFloor {
                     channel: name.clone(),
                     min_pwm: ch.min_pwm,
-                    floor: ch.hard_min_pwm.max(MIN_PWM_FLOOR),
+                    floor: ch.hard_min_pwm,
                 });
             }
             if ch.steady_only && self.reaches_trigger(&ch.curve) {
@@ -1003,7 +995,7 @@ mod tests {
     }
 
     #[test]
-    fn min_pwm_below_floor_rejected() {
+    fn min_pwm_below_the_default_floor_rejected() {
         let toml_str = base_toml().replace("min_pwm = 70", "min_pwm = 30");
         assert!(errors_of(&toml_str).iter().any(|e| matches!(
             e,
@@ -1025,7 +1017,7 @@ mod tests {
 
     #[test]
     fn min_pwm_below_a_declared_hard_floor_rejected() {
-        // 70 clears the generic floor but not this channel's declaration.
+        // 70 clears the default floor but not this channel's declaration.
         let toml_str = with_hard_floor(80);
         assert!(errors_of(&toml_str).iter().any(|e| matches!(
             e,
@@ -1041,21 +1033,25 @@ mod tests {
     }
 
     #[test]
-    fn hard_floor_below_the_stall_floor_rejected() {
-        assert!(errors_of(&with_hard_floor(40)).iter().any(|e| matches!(
-            e,
-            ValidationError::HardFloorBelowStallFloor {
-                hard_min_pwm: 40,
-                floor: 60,
-                ..
-            }
-        )));
+    fn a_channel_may_declare_a_floor_under_the_default() {
+        let quiet = with_hard_floor(20).replace("min_pwm = 70", "min_pwm = 25");
+        let cfg = Config::from_toml_str(&quiet).expect("a measured low floor is legal");
+        assert_eq!(cfg.channels["pwm2"].hard_min_pwm, 20);
+        assert_eq!(cfg.channels["pwm2"].min_pwm, 25);
+
+        let stops = with_hard_floor(0)
+            .replace("min_pwm = 70", "min_pwm = 0")
+            .replace("smoothing_seconds", "start_pwm = 90\n            smoothing_seconds");
+        let cfg = Config::from_toml_str(&stops).expect("a fan may be allowed to stop");
+        assert_eq!(cfg.channels["pwm2"].min_pwm, 0);
+        assert_eq!(cfg.channels["pwm2"].start_pwm, 90);
     }
 
     #[test]
-    fn omitted_hard_min_pwm_is_the_stall_floor() {
+    fn omitted_floors_take_the_default() {
         let cfg = Config::from_toml_str(&base_toml()).unwrap();
-        assert_eq!(cfg.channels["pwm2"].hard_min_pwm, MIN_PWM_FLOOR);
+        assert_eq!(cfg.channels["pwm2"].hard_min_pwm, DEFAULT_HARD_MIN_PWM);
+        assert_eq!(cfg.channels["pwm2"].start_pwm, DEFAULT_HARD_MIN_PWM);
     }
 
     #[test]
