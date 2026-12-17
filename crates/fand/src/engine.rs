@@ -982,17 +982,44 @@ fn random_instance() -> Result<u64> {
     }
 }
 
-/// Write the config file safely: previous version saved as `.bak`, new
-/// text written to a temp file first, then renamed into place — a crash
-/// mid-write can never leave a half-written config.
+/// Save the config without ever leaving a broken file behind. The old file
+/// is copied to `.bak`, the new text goes into a temp file, and the temp
+/// file is then renamed over the real one.
+///
+/// Each `sync_all` waits until the data is really on disk. Without it, a
+/// power cut right after saving can leave an empty config.toml: the disk
+/// may record the rename before it records the file's contents. Syncing
+/// the folder afterwards makes sure the rename itself is saved too.
 fn persist_config(path: &Path, toml_text: &str) -> Result<()> {
+    use std::fs::File;
+    use std::io::Write as _;
+
     if path.exists() {
         let bak = path.with_extension("toml.bak");
         std::fs::copy(path, &bak).with_context(|| format!("backing up to {}", bak.display()))?;
+        File::open(&bak)
+            .and_then(|f| f.sync_all())
+            .with_context(|| format!("syncing {}", bak.display()))?;
     }
     let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, toml_text).with_context(|| format!("writing {}", tmp.display()))?;
+    let mut file = File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+    file.write_all(toml_text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .with_context(|| format!("writing {}", tmp.display()))?;
+    drop(file);
     std::fs::rename(&tmp, path).with_context(|| format!("renaming into {}", path.display()))?;
+    // The new config is already in place at this point. If the folder sync
+    // fails, don't report "not saved", because that would be wrong. Just
+    // warn that it might not survive a power cut.
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if let Err(e) = File::open(dir).and_then(|d| d.sync_all()) {
+            eprintln!(
+                "fand: config written but syncing {} failed: {e} — it may not survive \
+                 a power loss",
+                dir.display()
+            );
+        }
+    }
     Ok(())
 }
 

@@ -3,7 +3,7 @@
 //! request/response; `subscribe_status` consumes the connection and pushes
 //! one status per control tick until the client hangs up.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -21,6 +21,10 @@ use crate::hub::{EngineCommand, StatusHub};
 /// loop is wedged (e.g. blocked on hardware), which the client should hear
 /// about rather than hang.
 const ENGINE_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Longest request line we accept, newline included. The biggest real
+/// request is a whole config file sent with set_config, which is a few KB.
+const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 
 /// Removes the socket file on drop so a clean shutdown never leaves a stale
 /// path behind (an unclean one is handled by `bind` unlinking first).
@@ -87,10 +91,33 @@ fn handle_client(
     let mut writer = stream.try_clone().context("cloning stream")?;
     let mut reader = BufReader::new(stream);
     loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
+        // Read at most MAX_REQUEST_BYTES. Without a cap, a client that never
+        // sends a newline would make us store its data until memory runs out.
+        let mut bytes = Vec::new();
+        let n = (&mut reader)
+            .take(MAX_REQUEST_BYTES)
+            .read_until(b'\n', &mut bytes)?;
+        if n == 0 {
             return Ok(()); // clean EOF
         }
+        if n as u64 == MAX_REQUEST_BYTES && !bytes.ends_with(b"\n") {
+            // We are now somewhere in the middle of the request, so there is
+            // no clean place to carry on reading from. Say why, then hang up.
+            send(
+                &mut writer,
+                &Response::err(format!(
+                    "request too long (limit is {MAX_REQUEST_BYTES} bytes)"
+                )),
+            )?;
+            return Ok(());
+        }
+        let line = match String::from_utf8(bytes) {
+            Ok(line) => line,
+            Err(_) => {
+                send(&mut writer, &Response::err("bad request: not valid UTF-8"))?;
+                continue;
+            }
+        };
         // Only newline-terminated requests execute. `read_line` hands back
         // an EOF-truncated final record without its newline — but a client
         // whose send died mid-request reports that as a plain failure
@@ -440,6 +467,43 @@ mod tests {
         // ...and once the handler has returned, only that request has
         // ever reached the engine.
         assert_eq!(engine.join().unwrap(), vec![Command::ReloadConfig]);
+    }
+
+    #[test]
+    fn over_long_request_is_refused_and_never_executed() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let hub = Arc::new(StatusHub::default());
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let handler = thread::spawn(move || handle_client(server, &hub, &cmd_tx));
+        // The server hangs up partway through, so this write is expected to
+        // fail; it runs on its own thread so it can't block the test.
+        let mut writer = client.try_clone().unwrap();
+        let flood = thread::spawn(move || {
+            let mut request = br#"{"version":2,"cmd":"reload_config","pad":""#.to_vec();
+            request.resize(MAX_REQUEST_BYTES as usize + 1024, b'x');
+            let _ = writer.write_all(&request);
+        });
+        let resp = read_response(&mut BufReader::new(client));
+        assert!(!resp.ok);
+        assert!(resp.error.unwrap().contains("too long"));
+        handler.join().unwrap().unwrap();
+        flood.join().unwrap();
+        assert!(
+            cmd_rx.try_recv().is_err(),
+            "over-long request reached the engine"
+        );
+    }
+
+    #[test]
+    fn invalid_utf8_gets_error_and_connection_survives() {
+        let (_dir, hub, mut client, _cmd_rx) = server_and_client();
+        hub.publish(sample_status(50.0));
+        client.get_mut().write_all(b"\xff\xfe\n").unwrap();
+        let resp = read_response(&mut client);
+        assert!(!resp.ok);
+        assert!(resp.error.unwrap().contains("UTF-8"));
+        send_line(&mut client, r#"{"version":2,"cmd":"get_status"}"#);
+        assert!(read_response(&mut client).ok);
     }
 
     /// A timed-out read has no outcome to be unknown — it must come back

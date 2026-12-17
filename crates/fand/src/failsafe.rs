@@ -1,11 +1,14 @@
-//! Restoring firmware-auto fan control (`pwmN_enable = 5`) on every exit
-//! path: a Drop guard for clean exits and unwinding panics, a panic hook
-//! for panic=abort and panics on other threads, and `restore_all` for the
-//! `--restore-auto` subcommand (systemd ExecStopPost, covers SIGKILL).
+//! Hands the fans back to firmware auto (`pwmN_enable = 5`) however fand
+//! exits. Three pieces do this:
+//! - a Drop guard, for normal exits and exits on error;
+//! - a panic hook, for a crash on any thread (it restores, then stops the
+//!   whole process);
+//! - `restore_all`, used by `--restore-auto`, which systemd runs after the
+//!   daemon stops, even if it was killed with SIGKILL.
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// pwmN_enable value for firmware auto on the NCT6799 (verified on the
 /// target board; `1` would be manual).
@@ -24,11 +27,17 @@ impl SharedPaths {
 
     /// Replace the whole list (hot reload changed the channel set).
     pub fn set(&self, paths: Vec<PathBuf>) {
-        *self.0.lock().unwrap() = paths;
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = paths;
     }
 
+    // If another thread crashed while holding this lock, Rust marks the lock
+    // "poisoned". Read the list anyway: it is only ever swapped out whole, so
+    // it is never half-updated, and the panic hook must still get it.
     pub fn snapshot(&self) -> Vec<PathBuf> {
-        self.0.lock().unwrap().clone()
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -66,15 +75,20 @@ impl Drop for FailsafeGuard {
     }
 }
 
-/// Chain a restore onto the default panic handler. The Drop guard already
-/// covers unwinding panics on the main thread; the hook additionally covers
-/// panic=abort builds and panics on other threads.
+/// On a crash in any thread: print the usual panic message, hand the fans
+/// back to firmware, then stop the whole process.
+///
+/// Stopping everything matters. Normally a crash only kills the thread it
+/// happens in. If a client thread crashed, the control loop would keep
+/// running and keep saying it controls the fans, even though this hook has
+/// just handed them to firmware. systemd restarts fand after the abort.
 pub fn install_panic_hook(enable_paths: SharedPaths) {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default_hook(info);
         eprintln!("fand: panic — restoring firmware-auto fan control");
         restore_all(&enable_paths.snapshot());
+        std::process::abort();
     }));
 }
 
