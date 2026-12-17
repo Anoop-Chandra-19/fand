@@ -15,6 +15,10 @@ This daemon writes to real fan hardware as root. Non-negotiable:
   with `pwm*_enable = 5` (firmware auto; verified restore value on NCT6799).
 - Sensor failure (read error, temp ≤ 0 °C, temp ≥ 115 °C) ⇒ write 255 to all
   controlled PWMs ⇒ restore auto ⇒ exit nonzero. Never loop on stale data.
+- A sysfs read/write that fails with EBUSY ("Device or resource busy") is
+  retried a few times (~0.3 s total, `hwmon::retry_if_busy`) before it
+  counts as a failure: other programs share the fan chip.
+  Only EBUSY is retried; every other error still goes straight to failsafe.
 - **The floor is the operator's, not ours.** `DEFAULT_HARD_MIN_PWM` (60) is
   what a channel gets when it declares no `hard_min_pwm`; it is a default,
   never a bound. A declared floor may be anything down to 0, which lets the

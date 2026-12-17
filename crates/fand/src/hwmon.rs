@@ -2,9 +2,66 @@
 //! indices are not stable across boots, so index-based lookup is not offered.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
+
+/// How long to wait before each retry when the chip says "busy". About
+/// 0.3 s in total, well inside one control tick (2 s by default).
+const BUSY_RETRY_DELAYS: [Duration; 5] = [
+    Duration::from_millis(10),
+    Duration::from_millis(20),
+    Duration::from_millis(40),
+    Duration::from_millis(80),
+    Duration::from_millis(160),
+];
+
+/// Run a sysfs read or write, trying again for a short while if the chip
+/// says "busy".
+///
+/// fand is not the only program using the fan chip. When another program
+/// is using it at the same moment, the kernel answers "Device or resource
+/// busy". That only lasts a moment, so it should not
+/// count as a failure. Any other error, or "busy" that lasts past the last
+/// retry, is returned as normal and still trips the failsafe.
+pub fn retry_if_busy<T>(path: &Path, mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    retry_if_busy_with(path, &BUSY_RETRY_DELAYS, &mut op)
+}
+
+fn retry_if_busy_with<T>(
+    path: &Path,
+    delays: &[Duration],
+    op: &mut impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    let mut retries = 0;
+    loop {
+        match op() {
+            Ok(v) => {
+                if retries > 0 {
+                    eprintln!(
+                        "fand: {}: chip was busy, worked after {retries} retr{}",
+                        path.display(),
+                        if retries == 1 { "y" } else { "ies" }
+                    );
+                }
+                return Ok(v);
+            }
+            Err(e) if e.kind() == io::ErrorKind::ResourceBusy && retries < delays.len() => {
+                thread::sleep(delays[retries]);
+                retries += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// `fs::write` for sysfs files, with the busy retry.
+pub fn write_sysfs(path: &Path, value: &str) -> io::Result<()> {
+    retry_if_busy(path, || fs::write(path, value))
+}
 
 #[derive(Debug)]
 pub struct HwmonDevice {
@@ -105,7 +162,8 @@ impl HwmonDevice {
 
     fn read_attr(&self, attr: &str) -> Result<i64> {
         let path = self.attr_path(attr)?;
-        let s = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let s = retry_if_busy(&path, || fs::read_to_string(&path))
+            .with_context(|| format!("reading {}", path.display()))?;
         s.trim()
             .parse()
             .with_context(|| format!("parsing {} (`{}`)", path.display(), s.trim()))
@@ -113,7 +171,7 @@ impl HwmonDevice {
 
     fn write_attr(&self, attr: &str, value: &str) -> Result<()> {
         let path = self.attr_path(attr)?;
-        fs::write(&path, value).with_context(|| format!("writing {value} to {}", path.display()))
+        write_sysfs(&path, value).with_context(|| format!("writing {value} to {}", path.display()))
     }
 }
 
@@ -184,6 +242,58 @@ mod tests {
         assert!(d.read_temp_c("../hwmon0/temp1_input").is_err());
         assert!(d.read_temp_c("temp1/input").is_err());
         assert!(d.read_temp_c("").is_err());
+    }
+
+    const FAST: [Duration; 3] = [Duration::ZERO; 3];
+
+    /// An operation that answers "busy" `busy_times` times, then succeeds.
+    fn busy_then_ok(
+        busy_times: usize,
+    ) -> (
+        impl FnMut() -> io::Result<u8>,
+        std::rc::Rc<std::cell::Cell<usize>>,
+    ) {
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counter = calls.clone();
+        let op = move || {
+            counter.set(counter.get() + 1);
+            if counter.get() <= busy_times {
+                Err(io::Error::from(io::ErrorKind::ResourceBusy))
+            } else {
+                Ok(7)
+            }
+        };
+        (op, calls)
+    }
+
+    #[test]
+    fn busy_is_retried_until_it_works() {
+        let (mut op, calls) = busy_then_ok(2);
+        assert_eq!(
+            retry_if_busy_with(Path::new("x"), &FAST, &mut op).unwrap(),
+            7
+        );
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn busy_that_never_clears_gives_up() {
+        let (mut op, calls) = busy_then_ok(usize::MAX);
+        let err = retry_if_busy_with(Path::new("x"), &FAST, &mut op).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::ResourceBusy);
+        assert_eq!(calls.get(), FAST.len() + 1, "one try plus one per retry");
+    }
+
+    #[test]
+    fn other_errors_are_not_retried() {
+        let mut calls = 0;
+        let mut op = || -> io::Result<()> {
+            calls += 1;
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        };
+        let err = retry_if_busy_with(Path::new("x"), &FAST, &mut op).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(calls, 1);
     }
 
     #[test]

@@ -6,7 +6,6 @@
 //! - `restore_all`, used by `--restore-auto`, which systemd runs after the
 //!   daemon stops, even if it was killed with SIGKILL.
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -46,7 +45,7 @@ impl SharedPaths {
 /// option — every remaining channel must still be attempted.
 pub fn restore_all(enable_paths: &[PathBuf]) {
     for path in enable_paths {
-        match fs::write(path, FIRMWARE_AUTO) {
+        match crate::hwmon::write_sysfs(path, FIRMWARE_AUTO) {
             Ok(()) => eprintln!("fand: restored firmware auto: {}", path.display()),
             Err(e) => eprintln!(
                 "fand: FAILED to restore firmware auto on {}: {e}",

@@ -472,8 +472,8 @@ impl Engine {
 
         // Any reload is a fresh chance to hand earlier stuck channels back
         // to firmware (re-added ones were already removed above).
-        unrestored.retain(
-            |u| match std::fs::write(&u.enable_path, FIRMWARE_AUTO.to_string()) {
+        unrestored.retain(|u| {
+            match crate::hwmon::write_sysfs(&u.enable_path, &FIRMWARE_AUTO.to_string()) {
                 Ok(()) => {
                     eprintln!("fand: {}: firmware auto restored on retry", u.name);
                     false
@@ -482,8 +482,8 @@ impl Engine {
                     eprintln!("fand: {}: still stuck in manual mode: {e:#}", u.name);
                     true
                 }
-            },
-        );
+            }
+        });
 
         for ch in &self.channels {
             if new_names.contains(ch.name.as_str()) {
@@ -949,7 +949,7 @@ impl Engine {
         // ours: if the exit restore fails again they'd otherwise sit at
         // their last duty forever, so park them at full blast too.
         for u in &self.unrestored {
-            if let Err(e) = std::fs::write(&u.pwm_path, FAILSAFE_PWM.to_string()) {
+            if let Err(e) = crate::hwmon::write_sysfs(&u.pwm_path, &FAILSAFE_PWM.to_string()) {
                 eprintln!(
                     "fand: FAILED failsafe write on unrestored {}: {e:#}",
                     u.name
